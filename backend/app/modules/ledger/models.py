@@ -19,6 +19,7 @@ from sqlalchemy import (
     UniqueConstraint,
     func,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base, Timestamps, UUIDPk, check_in
@@ -95,3 +96,30 @@ class WalletTransaction(Base):
     description: Mapped[str | None] = mapped_column(String(255))
     actor_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+PAYOUT_STATUSES = ("processing", "paid", "failed", "cancelled")
+
+
+class Payout(UUIDPk, Timestamps, Base):
+    """Money sent to a seller. Created from the available balance (debited immediately);
+    finance records the bank UTR when the transfer completes, or cancels to re-credit."""
+
+    __tablename__ = "payouts"
+    __table_args__ = (
+        CheckConstraint(check_in("status", PAYOUT_STATUSES), name="status"),
+        CheckConstraint("amount_paise > 0", name="amount_positive"),
+        Index("ix_payouts_seller_created", "seller_id", "created_at"),
+    )
+    payout_number: Mapped[str] = mapped_column(String(32), unique=True)
+    seller_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("seller_profiles.id", ondelete="RESTRICT"))
+    amount_paise: Mapped[int] = mapped_column(BigInteger)
+    status: Mapped[str] = mapped_column(String(16), default="processing")
+    method: Mapped[str] = mapped_column(String(24), default="bank_transfer")
+    # holder, last4, ifsc (never the full account number)
+    account_snapshot: Mapped[dict] = mapped_column(JSONB, default=dict)
+    utr: Mapped[str | None] = mapped_column(String(40))
+    note: Mapped[str | None] = mapped_column(String(300))
+    created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    processed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

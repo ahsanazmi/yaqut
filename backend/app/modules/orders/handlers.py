@@ -250,3 +250,36 @@ async def return_rejected(session: AsyncSession, event: OutboxEvent) -> None:
 @on("return.refunded")
 async def return_refunded(session: AsyncSession, event: OutboxEvent) -> None:
     await _return_update(session, event, "Return refunded", "Your refund has been issued.")
+
+
+@on("payout.paid")
+async def payout_paid(session: AsyncSession, event: OutboxEvent) -> None:
+    from app.modules.ledger.models import Payout
+
+    payout = await session.get(Payout, uuid.UUID(event.payload["payout_id"]))
+    seller = await session.get(SellerProfile, payout.seller_id) if payout else None
+    user = await session.get(User, seller.user_id) if seller else None
+    if not user:
+        return
+    notify(
+        session,
+        user.id,
+        "payout.paid",
+        f"Payout {payout.payout_number} sent",
+        f"{_rupees(payout.amount_paise)} · UTR {payout.utr}",
+        "/seller/finance",
+    )
+    await deliver_email(
+        session,
+        user_id=user.id,
+        to=user.email,
+        template="payout_paid",
+        subject=f"Payout {payout.payout_number}: {_rupees(payout.amount_paise)} sent",
+        title="Your payout is on its way",
+        paragraphs=[
+            f"We've transferred {_rupees(payout.amount_paise)} to your bank account ending "
+            f"{(payout.account_snapshot or {}).get('last4', '')}.",
+            f"Bank reference (UTR): {payout.utr}",
+        ],
+        cta=("View earnings", f"{SITE}/seller/finance"),
+    )

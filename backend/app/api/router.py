@@ -1,9 +1,15 @@
 from fastapi import APIRouter
 
 from app.api import health
+from app.modules.admin import finance as admin_finance
+from app.modules.admin import orders as admin_orders
+from app.modules.admin import platform as admin_platform
+from app.modules.admin import reports as admin_reports
+from app.modules.admin import users as admin_users
 from app.modules.cart import router as cart
 from app.modules.catalog import public as catalog_public
 from app.modules.catalog import router as catalog
+from app.modules.cms import router as cms
 from app.modules.customers import router as customers
 from app.modules.identity.router import router as auth_router
 from app.modules.notifications.router import router as notifications_router
@@ -31,3 +37,11 @@ api_router.include_router(orders.orders_router)
 api_router.include_router(payments.router)
 api_router.include_router(orders.returns_router)
 api_router.include_router(seller_orders.router)
+api_router.include_router(cms.public_router)
+api_router.include_router(cms.admin_router)
+api_router.include_router(admin_finance.router)
+api_router.include_router(admin_orders.router)
+api_router.include_router(admin_users.router)
+api_router.include_router(admin_platform.router)
+api_router.include_router(admin_reports.router)
+api_router.include_router(admin_reports.seller_router)

@@ -7,7 +7,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.modules.ledger.models import CommissionRule, SellerWallet, WalletTransaction
+from app.modules.ledger.models import CommissionRule, Payout, SellerWallet, WalletTransaction
 from app.modules.platform.service import get_setting
 from app.modules.sellers.models import SellerProfile
 
@@ -270,3 +270,88 @@ async def release_seller_order_funds(session: AsyncSession, seller_order) -> int
     )
     so.funds_released_at = datetime.now(UTC)
     return net
+
+
+# ---------------------------------------------------------------- payouts
+
+
+async def create_payout(session: AsyncSession, seller: SellerProfile, amount: int | None, actor) -> Payout:
+    """Debit the seller's available balance into a new processing payout."""
+    from sqlalchemy import text
+
+    from app.core.errors import ValidationFailed
+
+    account = seller.payout_account
+    if account is None:
+        raise ValidationFailed("This seller has not added a bank account", code="no_payout_account")
+    wallet = await wallet_for(session, seller.id, lock=True)
+    amount = wallet.available_paise if amount is None else amount
+    minimum = int((await get_setting(session, "payouts")).get("min_payout_paise", 0))
+    if amount <= 0 or amount > wallet.available_paise:
+        raise ValidationFailed("Amount exceeds the seller's available balance", code="insufficient_balance")
+    if amount < minimum:
+        raise ValidationFailed(f"Minimum payout is ₹{minimum / 100:,.0f}", code="below_minimum")
+    n = await session.scalar(text("SELECT nextval('payout_number_seq')"))
+    payout = Payout(
+        payout_number=f"PO-{datetime.now(UTC).year}-{n:06d}",
+        seller_id=seller.id,
+        amount_paise=amount,
+        status="processing",
+        method="bank_transfer",
+        account_snapshot={
+            "holder": account.account_holder,
+            "last4": account.account_last4,
+            "ifsc": account.ifsc,
+            "bank": account.bank_name,
+        },
+        created_by=actor.id,
+    )
+    session.add(payout)
+    await session.flush()
+    await post(
+        session,
+        wallet,
+        type="payout_debit",
+        bucket="available",
+        amount=-amount,
+        source_type="payout",
+        source_id=payout.id,
+        description=f"Payout {payout.payout_number}",
+        actor_id=actor.id,
+    )
+    return payout
+
+
+async def mark_payout_paid(session: AsyncSession, payout, utr: str, actor) -> None:
+    from app.core.errors import Conflict
+
+    if payout.status != "processing":
+        raise Conflict("Only processing payouts can be marked paid", code="invalid_transition")
+    wallet = await wallet_for(session, payout.seller_id, lock=True)
+    payout.status = "paid"
+    payout.utr = utr
+    payout.paid_at = datetime.now(UTC)
+    payout.processed_by = actor.id
+    wallet.lifetime_paid_paise += payout.amount_paise
+
+
+async def cancel_payout(session: AsyncSession, payout, reason: str, actor, *, failed: bool = False) -> None:
+    from app.core.errors import Conflict
+
+    if payout.status != "processing":
+        raise Conflict("Only processing payouts can be cancelled", code="invalid_transition")
+    wallet = await wallet_for(session, payout.seller_id, lock=True)
+    payout.status = "failed" if failed else "cancelled"
+    payout.note = reason[:300]
+    payout.processed_by = actor.id
+    await post(
+        session,
+        wallet,
+        type="adjustment",
+        bucket="available",
+        amount=payout.amount_paise,
+        source_type="payout_cancel",
+        source_id=payout.id,
+        description=f"Payout {payout.payout_number} {payout.status}: re-credited",
+        actor_id=actor.id,
+    )

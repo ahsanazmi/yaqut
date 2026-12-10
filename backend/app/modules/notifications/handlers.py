@@ -77,3 +77,25 @@ async def send_password_changed(session: AsyncSession, event: OutboxEvent) -> No
             "If this wasn't you, reset your password immediately and contact support.",
         ],
     )
+
+
+@on("user.staff_invited")
+async def send_staff_invite(session: AsyncSession, event: OutboxEvent) -> None:
+    user = await _user(session, event.payload["user_id"])
+    if not user or user.status != "active":
+        return
+    token = decrypt_str(bytes.fromhex(event.payload["token_enc"]))
+    await deliver_email(
+        session,
+        user_id=user.id,
+        to=user.email,
+        template="staff_invite",
+        subject="You've been invited to the admin team",
+        title=f"Welcome to the team, {user.full_name}",
+        paragraphs=[
+            f"{event.payload.get('invited_by') or 'An administrator'} has given you access "
+            "to the marketplace admin panel.",
+            "Choose a password to activate your account. This link expires in 72 hours.",
+        ],
+        cta=("Set your password", f"{SITE}/reset-password?token={token}"),
+    )

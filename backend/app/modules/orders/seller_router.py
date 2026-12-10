@@ -440,3 +440,33 @@ async def transactions(
         "page": params.page,
         "page_size": params.page_size,
     }
+
+
+@router.get("/finance/payouts", summary="My payouts")
+async def my_payouts(seller: ActiveSeller, session: DB, params: PageParams = Depends()):
+    from app.modules.ledger.models import Payout
+
+    rows, total = await paginate(
+        session,
+        select(Payout).where(Payout.seller_id == seller.id).order_by(Payout.created_at.desc()),
+        params,
+    )
+    return {
+        "items": [
+            {
+                "id": p.id,
+                "payout_number": p.payout_number,
+                "amount_paise": p.amount_paise,
+                "status": p.status,
+                "account": p.account_snapshot,
+                "utr": p.utr,
+                "note": p.note,
+                "created_at": p.created_at,
+                "paid_at": p.paid_at,
+            }
+            for p in rows
+        ],
+        "total": total,
+        "page": params.page,
+        "page_size": params.page_size,
+    }

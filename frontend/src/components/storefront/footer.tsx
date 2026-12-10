@@ -1,13 +1,15 @@
 import Link from "next/link";
+import { getPublishedPages } from "@/lib/cms";
 import { SITE } from "@/lib/site";
 
 const COLS = [
   { title: "Shop", links: [["All calligraphy", "/shop"], ["Quranic", "/c/quranic-calligraphy"], ["Arabic", "/c/arabic-calligraphy"], ["Urdu", "/c/urdu-calligraphy"], ["Custom orders", "/c/customized-calligraphy"]] },
   { title: "Marketplace", links: [["Our artists", "/artists"], ["Sell with us", "/sell"], ["Seller centre", "/seller"]] },
-  { title: "Help", links: [["FAQ", "/faq"], ["Shipping & returns", "/pages/shipping-returns"], ["Privacy policy", "/pages/privacy"], ["Terms", "/pages/terms"]] },
 ];
 
-export function StoreFooter() {
+export async function StoreFooter() {
+  const pages = await getPublishedPages();
+  const cols = [...COLS, { title: "Help", links: [["FAQ", "/faq"], ...pages.map((p) => [p.title, `/pages/${p.slug}`])] }];
   return (
     <footer className="mt-auto bg-espresso text-paper/80">
       <div className="mx-auto grid max-w-7xl gap-10 px-4 py-16 md:grid-cols-[1.4fr_repeat(3,1fr)] md:px-8">
@@ -18,7 +20,7 @@ export function StoreFooter() {
           </p>
           <p className="text-arabic text-2xl text-gold-soft">وَعَلَّمَ بِالْقَلَمِ</p>
         </div>
-        {COLS.map((c) => (
+        {cols.map((c) => (
           <div key={c.title}>
             <p className="eyebrow mb-4 text-paper/50">{c.title}</p>
             <ul className="grid gap-2 text-sm">

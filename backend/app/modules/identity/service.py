@@ -67,7 +67,15 @@ async def register_customer(session: AsyncSession, data: RegisterIn, request: Re
     return user
 
 
-async def _issue_one_time_token(session: AsyncSession, user: User, purpose: str) -> None:
+async def _issue_one_time_token(
+    session: AsyncSession,
+    user: User,
+    purpose: str,
+    *,
+    event: str | None = None,
+    ttl: timedelta | None = None,
+    **extra,
+) -> None:
     # Invalidate earlier unused tokens of the same purpose.
     await session.execute(
         update(OneTimeToken)
@@ -77,7 +85,7 @@ async def _issue_one_time_token(session: AsyncSession, user: User, purpose: str)
         .values(used_at=_now())
     )
     raw = new_opaque_token()
-    ttl = VERIFY_TTL if purpose == "email_verify" else RESET_TTL
+    ttl = ttl or (VERIFY_TTL if purpose == "email_verify" else RESET_TTL)
     session.add(
         OneTimeToken(
             user_id=user.id,
@@ -87,11 +95,23 @@ async def _issue_one_time_token(session: AsyncSession, user: User, purpose: str)
             expires_at=_now() + ttl,
         )
     )
-    event = (
+    event = event or (
         "user.email_verification_requested" if purpose == "email_verify" else "user.password_reset_requested"
     )
     # The raw token is encrypted in the outbox payload so it is never stored in clear text.
-    emit(session, event, "user", user.id, user_id=user.id, token_enc=encrypt_str(raw).hex())
+    emit(session, event, "user", user.id, user_id=user.id, token_enc=encrypt_str(raw).hex(), **extra)
+
+
+async def invite_staff(session: AsyncSession, user: User, invited_by: User) -> None:
+    """Email a 72-hour link to set a password (reuses the password-reset token flow)."""
+    await _issue_one_time_token(
+        session,
+        user,
+        "password_reset",
+        event="user.staff_invited",
+        ttl=timedelta(hours=72),
+        invited_by=invited_by.full_name,
+    )
 
 
 async def _consume_one_time_token(session: AsyncSession, raw: str, purpose: str) -> User:

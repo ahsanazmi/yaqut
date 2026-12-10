@@ -17,7 +17,7 @@ type Home = {
   categories: Category[];
   featured_artists: Artist[];
 };
-type Cms = { hero_title?: string; hero_subtitle?: string; banners?: { title: string; subtitle: string | null; image_url: string | null; link_url: string | null; cta_label: string | null }[] };
+type Cms = { hero_title?: string; hero_subtitle?: string; banners?: { placement: string; title: string; subtitle: string | null; image_url: string | null; link_url: string | null; cta_label: string | null }[] };
 
 async function getHome() {
   "use cache";
@@ -53,7 +53,7 @@ export default async function HomePage() {
   const spotlight = featured[0] ?? pool[2] ?? pool[0];
   const categories = (home?.categories ?? []).filter((c) => (c.product_count ?? 0) > 0).slice(0, 8);
   const shownCategories = categories.length >= 4 ? categories : (home?.categories ?? []).slice(0, 8);
-  const banner = cms?.banners?.[0];
+  const banner = cms?.banners?.find((b) => b.placement === "home_strip") ?? cms?.banners?.[0];
 
   return (
     <>

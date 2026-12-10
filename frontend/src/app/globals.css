@@ -161,3 +161,18 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* CMS page bodies (HTML sanitized server-side). */
+.rich-text { @apply text-[0.95rem] leading-relaxed text-ink/80; }
+.rich-text h2 { @apply mt-10 mb-3 text-3xl text-ink; font-family: var(--font-display); font-weight: 400; line-height: 1.1; }
+.rich-text h3 { @apply mt-8 mb-2 text-lg font-medium text-ink; }
+.rich-text h4 { @apply mt-6 mb-2 font-medium text-ink; }
+.rich-text p { @apply mb-4; }
+.rich-text ul { @apply mb-4 ml-5 list-disc space-y-1; }
+.rich-text ol { @apply mb-4 ml-5 list-decimal space-y-1; }
+.rich-text a { @apply text-emerald underline underline-offset-2; }
+.rich-text strong { @apply font-semibold text-ink; }
+.rich-text blockquote { @apply my-6 border-l-2 border-gold pl-4 italic; }
+.rich-text table { @apply mb-4 w-full border-collapse text-sm; }
+.rich-text th, .rich-text td { @apply border border-border px-3 py-2 text-left; }
+.rich-text hr { @apply my-8 border-border; }

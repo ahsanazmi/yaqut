@@ -2,6 +2,7 @@
 
 from app.modules.cart import models as cart  # noqa: F401
 from app.modules.catalog import models as catalog  # noqa: F401
+from app.modules.cms import models as cms  # noqa: F401
 from app.modules.customers import models as customers  # noqa: F401
 from app.modules.identity import models as identity  # noqa: F401
 from app.modules.inventory import models as inventory  # noqa: F401
