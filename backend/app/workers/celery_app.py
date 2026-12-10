@@ -23,6 +23,8 @@ celery_app.conf.update(
         "retry-refunds": {"task": "payments.retry_refunds", "schedule": 600.0},
         "auto-cancel-unaccepted": {"task": "orders.auto_cancel_unaccepted", "schedule": 900.0},
         "release-matured-funds": {"task": "ledger.release_matured_funds", "schedule": 3600.0},
+        "marketplace-jobs": {"task": "marketplace.run_jobs", "schedule": 15.0},
+        "marketplace-order-imports": {"task": "marketplace.schedule_imports", "schedule": 300.0},
     },
 )
 

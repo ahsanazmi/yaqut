@@ -63,6 +63,7 @@ class Settings(BaseSettings):
 
     # --- marketplace ---
     marketplace_live_publishing: bool = False
+    marketplace_sandbox_latency_ms: int = 150  # simulated network latency of the sandbox adapter
 
     # --- google oauth (optional) ---
     google_client_id: str | None = None

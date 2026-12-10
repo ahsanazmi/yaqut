@@ -7,6 +7,7 @@ from app.modules.customers import models as customers  # noqa: F401
 from app.modules.identity import models as identity  # noqa: F401
 from app.modules.inventory import models as inventory  # noqa: F401
 from app.modules.ledger import models as ledger  # noqa: F401
+from app.modules.marketplace import models as marketplace  # noqa: F401
 from app.modules.notifications import models as notifications  # noqa: F401
 from app.modules.orders import models as orders  # noqa: F401
 from app.modules.payments import models as payments  # noqa: F401

@@ -14,6 +14,7 @@ os.environ.setdefault(
     "DATABASE_URL", "postgresql+asyncpg://calligraphy:calligraphy@localhost:5433/calligraphy_test"
 )
 os.environ["EMAIL_BACKEND"] = "console"
+os.environ["MARKETPLACE_SANDBOX_LATENCY_MS"] = "0"
 
 import pytest  # noqa: E402
 from alembic.config import Config  # noqa: E402

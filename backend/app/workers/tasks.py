@@ -79,3 +79,17 @@ def release_matured_funds() -> int:
     from app.modules.orders.fulfilment import release_matured_funds as job
 
     return _run(job)
+
+
+@celery_app.task(name="marketplace.run_jobs")
+def run_marketplace_jobs() -> int:
+    from app.modules.marketplace.service import run_due_jobs
+
+    return _run(lambda sf: run_due_jobs(sf, limit=50))
+
+
+@celery_app.task(name="marketplace.schedule_imports")
+def schedule_marketplace_imports() -> int:
+    from app.modules.marketplace.service import schedule_order_imports
+
+    return _run(schedule_order_imports)

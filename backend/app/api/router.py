@@ -12,6 +12,7 @@ from app.modules.catalog import router as catalog
 from app.modules.cms import router as cms
 from app.modules.customers import router as customers
 from app.modules.identity.router import router as auth_router
+from app.modules.marketplace import router as marketplace
 from app.modules.notifications.router import router as notifications_router
 from app.modules.orders import router as orders
 from app.modules.orders import seller_router as seller_orders
@@ -45,3 +46,5 @@ api_router.include_router(admin_users.router)
 api_router.include_router(admin_platform.router)
 api_router.include_router(admin_reports.router)
 api_router.include_router(admin_reports.seller_router)
+api_router.include_router(marketplace.seller_router)
+api_router.include_router(marketplace.admin_router)
