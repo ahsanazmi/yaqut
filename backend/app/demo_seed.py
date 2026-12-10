@@ -775,7 +775,7 @@ async def seed_demo() -> None:
     print(f"""
 Demo data ready. Every account's password is {PASSWORD}
 
-  Admin     {ADMIN_EMAIL}→ /admin  (super admin)
+  Admin     {ADMIN_EMAIL}     → /admin  (super admin)
   Support   support@example.com   → /admin  (support role, limited menu)
   Artist    noor@example.com      → /seller (Noor Calligraphy Studio)
   Artist    zaid@example.com      → /seller (Zaid Khattat Atelier)
