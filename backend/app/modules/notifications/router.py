@@ -24,12 +24,20 @@ class NotificationOut(BaseModel):
 
 def _out(n: Notification) -> NotificationOut:
     return NotificationOut(
-        id=n.id, type=n.type, title=n.title, body=n.body, link=n.link, read=n.read_at is not None, created_at=n.created_at
+        id=n.id,
+        type=n.type,
+        title=n.title,
+        body=n.body,
+        link=n.link,
+        read=n.read_at is not None,
+        created_at=n.created_at,
     )
 
 
 @router.get("", response_model=list[NotificationOut])
-async def list_notifications(user: CurrentUser, session: DB, limit: int = Query(30, le=100), unread: bool = False):
+async def list_notifications(
+    user: CurrentUser, session: DB, limit: int = Query(30, le=100), unread: bool = False
+):
     stmt = select(Notification).where(Notification.user_id == user.id)
     if unread:
         stmt = stmt.where(Notification.read_at.is_(None))
@@ -40,7 +48,9 @@ async def list_notifications(user: CurrentUser, session: DB, limit: int = Query(
 @router.get("/unread-count")
 async def unread_count(user: CurrentUser, session: DB):
     count = await session.scalar(
-        select(func.count()).select_from(Notification).where(Notification.user_id == user.id, Notification.read_at.is_(None))
+        select(func.count())
+        .select_from(Notification)
+        .where(Notification.user_id == user.id, Notification.read_at.is_(None))
     )
     return {"count": count or 0}
 

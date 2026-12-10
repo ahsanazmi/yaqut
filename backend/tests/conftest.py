@@ -16,11 +16,11 @@ os.environ.setdefault(
 os.environ["EMAIL_BACKEND"] = "console"
 
 import pytest  # noqa: E402
-from alembic import command  # noqa: E402
 from alembic.config import Config  # noqa: E402
 from httpx import ASGITransport, AsyncClient  # noqa: E402
 from sqlalchemy import create_engine, text  # noqa: E402
 
+from alembic import command  # noqa: E402
 from app.core.config import settings  # noqa: E402
 
 

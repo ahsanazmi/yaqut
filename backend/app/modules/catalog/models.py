@@ -34,7 +34,9 @@ LANGUAGES = ("arabic", "urdu", "persian", "english", "other")
 class Category(Base):
     __tablename__ = "categories"
     id: Mapped[int] = mapped_column(primary_key=True)
-    parent_id: Mapped[int | None] = mapped_column(ForeignKey("categories.id", ondelete="RESTRICT"), index=True)
+    parent_id: Mapped[int | None] = mapped_column(
+        ForeignKey("categories.id", ondelete="RESTRICT"), index=True
+    )
     slug: Mapped[str] = mapped_column(CITEXT, unique=True)
     name: Mapped[str] = mapped_column(String(80))
     description: Mapped[str | None] = mapped_column(Text)
@@ -70,7 +72,10 @@ class Product(UUIDPk, Timestamps, Base):
         Index("ix_products_seller_status", "seller_id", "status"),
         Index("ix_products_search", "search_vector", postgresql_using="gin"),
         Index(
-            "ix_products_title_trgm", "title", postgresql_using="gin", postgresql_ops={"title": "gin_trgm_ops"}
+            "ix_products_title_trgm",
+            "title",
+            postgresql_using="gin",
+            postgresql_ops={"title": "gin_trgm_ops"},
         ),
     )
     seller_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("seller_profiles.id", ondelete="RESTRICT"))
@@ -90,7 +95,9 @@ class Product(UUIDPk, Timestamps, Base):
     lead_time_days: Mapped[int] = mapped_column(Integer, default=2)
     is_returnable: Mapped[bool] = mapped_column(Boolean, default=True)
     is_featured: Mapped[bool] = mapped_column(Boolean, default=False)
-    options: Mapped[list] = mapped_column(JSONB, default=list)  # [{"name": "Size", "values": ["A3","A2"]}] (max 3)
+    options: Mapped[list] = mapped_column(
+        JSONB, default=list
+    )  # [{"name": "Size", "values": ["A3","A2"]}] (max 3)
     min_price_paise: Mapped[int] = mapped_column(BigInteger, default=0)  # denormalized for sort/filter
     rating_avg: Mapped[Decimal] = mapped_column(Numeric(3, 2), default=0)
     rating_count: Mapped[int] = mapped_column(Integer, default=0)

@@ -62,20 +62,37 @@ def set_auth_cookies(response: Response, access: str, refresh: str) -> None:
     common = {"secure": settings.cookie_secure, "samesite": "lax", "domain": settings.cookie_domain}
     max_refresh = int(timedelta(days=settings.refresh_token_ttl_days).total_seconds())
     response.set_cookie(
-        ACCESS_COOKIE, access, httponly=True, path="/", max_age=settings.access_token_ttl_minutes * 60, **common
+        ACCESS_COOKIE,
+        access,
+        httponly=True,
+        path="/",
+        max_age=settings.access_token_ttl_minutes * 60,
+        **common,
     )
-    response.set_cookie(REFRESH_COOKIE, refresh, httponly=True, path=REFRESH_PATH, max_age=max_refresh, **common)
-    response.set_cookie(CSRF_COOKIE, secrets.token_urlsafe(32), httponly=False, path="/", max_age=max_refresh, **common)
+    response.set_cookie(
+        REFRESH_COOKIE, refresh, httponly=True, path=REFRESH_PATH, max_age=max_refresh, **common
+    )
+    response.set_cookie(
+        CSRF_COOKIE, secrets.token_urlsafe(32), httponly=False, path="/", max_age=max_refresh, **common
+    )
     response.set_cookie(HINT_COOKIE, "1", httponly=False, path="/", max_age=max_refresh, **common)
 
 
 def clear_auth_cookies(response: Response) -> None:
-    for name, path in ((ACCESS_COOKIE, "/"), (REFRESH_COOKIE, REFRESH_PATH), (CSRF_COOKIE, "/"), (HINT_COOKIE, "/")):
+    for name, path in (
+        (ACCESS_COOKIE, "/"),
+        (REFRESH_COOKIE, REFRESH_PATH),
+        (CSRF_COOKIE, "/"),
+        (HINT_COOKIE, "/"),
+    ):
         response.delete_cookie(name, path=path, domain=settings.cookie_domain)
 
 
 @router.post(
-    "/register", response_model=AuthOut, status_code=201, dependencies=[Depends(rate_limit("register", 10, 3600))]
+    "/register",
+    response_model=AuthOut,
+    status_code=201,
+    dependencies=[Depends(rate_limit("register", 10, 3600))],
 )
 async def register(data: RegisterIn, request: Request, response: Response, session: DB):
     user = await service.register_customer(session, data, request)
@@ -206,7 +223,9 @@ async def google_start():
         "prompt": "select_account",
     }
     resp = RedirectResponse(f"{GOOGLE_AUTH}?{urlencode(params)}")
-    resp.set_cookie("oauth_state", state, httponly=True, max_age=600, secure=settings.cookie_secure, samesite="lax")
+    resp.set_cookie(
+        "oauth_state", state, httponly=True, max_age=600, secure=settings.cookie_secure, samesite="lax"
+    )
     return resp
 
 
@@ -236,7 +255,9 @@ async def google_callback(request: Request, session: DB, code: str = "", state: 
         raise Unauthorized("Your Google email is not verified", code="oauth_unverified")
 
     identity = await session.scalar(
-        select(AuthIdentity).where(AuthIdentity.provider == "google", AuthIdentity.provider_subject == info["sub"])
+        select(AuthIdentity).where(
+            AuthIdentity.provider == "google", AuthIdentity.provider_subject == info["sub"]
+        )
     )
     if identity:
         user = await session.get(User, identity.user_id)

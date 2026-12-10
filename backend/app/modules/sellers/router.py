@@ -57,17 +57,33 @@ async def get_application(seller: MySeller):
 @router.put("/application", response_model=SellerOut, dependencies=[Depends(require_verified_email)])
 async def save_application(data: SellerApplicationIn, user: CurrentUser, session: DB, request: Request):
     seller = await service.save_application(session, user, data)
-    audit(session, actor=user, action="seller.application_saved", entity_type="seller", entity_id=seller.id, request=request)
+    audit(
+        session,
+        actor=user,
+        action="seller.application_saved",
+        entity_type="seller",
+        entity_id=seller.id,
+        request=request,
+    )
     await session.commit()
     await session.refresh(seller)
     return service.seller_out(seller)
 
 
 @router.put("/payout-account", response_model=SellerOut)
-async def save_payout_account(data: PayoutAccountIn, seller: MySeller, user: CurrentUser, session: DB, request: Request):
+async def save_payout_account(
+    data: PayoutAccountIn, seller: MySeller, user: CurrentUser, session: DB, request: Request
+):
     await service.save_payout_account(session, seller, data)
-    audit(session, actor=user, action="seller.payout_account_saved", entity_type="seller", entity_id=seller.id,
-          after={"ifsc": data.ifsc, "last4": data.account_number[-4:]}, request=request)
+    audit(
+        session,
+        actor=user,
+        action="seller.payout_account_saved",
+        entity_type="seller",
+        entity_id=seller.id,
+        after={"ifsc": data.ifsc, "last4": data.account_number[-4:]},
+        request=request,
+    )
     await session.commit()
     await session.refresh(seller)
     return service.seller_out(seller)
@@ -109,7 +125,14 @@ async def delete_document(doc_id: uuid.UUID, seller: MySeller, session: DB):
 async def submit_application(seller: MySeller, user: CurrentUser, session: DB, request: Request):
     await service.submit_application(session, seller)
     emit(session, "seller.submitted", "seller", seller.id, seller_id=seller.id)
-    audit(session, actor=user, action="seller.submitted", entity_type="seller", entity_id=seller.id, request=request)
+    audit(
+        session,
+        actor=user,
+        action="seller.submitted",
+        entity_type="seller",
+        entity_id=seller.id,
+        request=request,
+    )
     await session.commit()
     await session.refresh(seller)
     return service.seller_out(seller)
@@ -186,7 +209,9 @@ async def admin_list_sellers(
         stmt = stmt.where(SellerProfile.status == status)
     if q:
         like = f"%{q}%"
-        stmt = stmt.where(or_(SellerStore.name.ilike(like), SellerProfile.legal_name.ilike(like), User.email.ilike(like)))
+        stmt = stmt.where(
+            or_(SellerStore.name.ilike(like), SellerProfile.legal_name.ilike(like), User.email.ilike(like))
+        )
     rows, total = await paginate(session, stmt, params, scalars=False)
     counts = await service.product_counts(session, [r[0].id for r in rows])
     items = [
@@ -233,7 +258,14 @@ async def admin_document_url(
     doc = await session.get(SellerDocument, doc_id)
     if doc is None or doc.seller_id != seller_id:
         raise NotFound()
-    audit(session, actor=admin, action="seller.document_viewed", entity_type="seller_document", entity_id=doc.id, request=request)
+    audit(
+        session,
+        actor=admin,
+        action="seller.document_viewed",
+        entity_type="seller_document",
+        entity_id=doc.id,
+        request=request,
+    )
     await session.commit()
     url = await run_in_threadpool(presigned_private_url, doc.storage_key, 300)
     return {"url": url, "expires_in": 300}
@@ -256,8 +288,15 @@ async def admin_review_document(
         raise NotFound()
     doc.status, doc.review_note = data.status, data.note
     doc.reviewed_by, doc.reviewed_at = admin.id, datetime.now(UTC)
-    audit(session, actor=admin, action=f"seller.document_{data.status}", entity_type="seller_document",
-          entity_id=doc.id, after={"note": data.note}, request=request)
+    audit(
+        session,
+        actor=admin,
+        action=f"seller.document_{data.status}",
+        entity_type="seller_document",
+        entity_id=doc.id,
+        after={"note": data.note},
+        request=request,
+    )
     await session.commit()
     await session.refresh(seller)
     return service.seller_out(seller)
@@ -267,58 +306,120 @@ async def _transition(session, seller, admin, action: str, request: Request, rea
     before = {"status": seller.status}
     if action == "approve":
         await service.approve(session, seller, admin)
-        notify(session, seller.user_id, "seller.approved", "Your shop is approved",
-               "You can now list products and start selling.", link="/seller")
+        notify(
+            session,
+            seller.user_id,
+            "seller.approved",
+            "Your shop is approved",
+            "You can now list products and start selling.",
+            link="/seller",
+        )
     elif action == "reject":
         await service.reject(seller, reason)
-        notify(session, seller.user_id, "seller.rejected", "Your seller application needs changes",
-               reason or "", link="/seller/onboarding")
+        notify(
+            session,
+            seller.user_id,
+            "seller.rejected",
+            "Your seller application needs changes",
+            reason or "",
+            link="/seller/onboarding",
+        )
     elif action == "suspend":
         await service.suspend(session, seller, reason)
-        notify(session, seller.user_id, "seller.suspended", "Your shop has been suspended", reason or "", link="/seller")
+        notify(
+            session,
+            seller.user_id,
+            "seller.suspended",
+            "Your shop has been suspended",
+            reason or "",
+            link="/seller",
+        )
     elif action == "reactivate":
         await service.reactivate(seller)
         notify(session, seller.user_id, "seller.reactivated", "Your shop is active again", "", link="/seller")
     past = {"approve": "approved", "reject": "rejected", "suspend": "suspended", "reactivate": "reactivated"}
     emit(session, f"seller.{past[action]}", "seller", seller.id, seller_id=seller.id, reason=reason)
-    audit(session, actor=admin, action=f"seller.{action}", entity_type="seller", entity_id=seller.id,
-          before=before, after={"status": seller.status, "reason": reason}, request=request)
+    audit(
+        session,
+        actor=admin,
+        action=f"seller.{action}",
+        entity_type="seller",
+        entity_id=seller.id,
+        before=before,
+        after={"status": seller.status, "reason": reason},
+        request=request,
+    )
     await session.commit()
     await session.refresh(seller)
     return service.seller_out(seller)
 
 
 @admin_router.post("/{seller_id}/approve", response_model=SellerOut)
-async def admin_approve(seller_id: uuid.UUID, session: DB, request: Request,
-                        admin: Annotated[User, Depends(require_permission("sellers:approve"))]):
+async def admin_approve(
+    seller_id: uuid.UUID,
+    session: DB,
+    request: Request,
+    admin: Annotated[User, Depends(require_permission("sellers:approve"))],
+):
     return await _transition(session, await _get_seller(session, seller_id), admin, "approve", request)
 
 
 @admin_router.post("/{seller_id}/reject", response_model=SellerOut)
-async def admin_reject(seller_id: uuid.UUID, data: ReasonIn, session: DB, request: Request,
-                       admin: Annotated[User, Depends(require_permission("sellers:approve"))]):
-    return await _transition(session, await _get_seller(session, seller_id), admin, "reject", request, data.reason)
+async def admin_reject(
+    seller_id: uuid.UUID,
+    data: ReasonIn,
+    session: DB,
+    request: Request,
+    admin: Annotated[User, Depends(require_permission("sellers:approve"))],
+):
+    return await _transition(
+        session, await _get_seller(session, seller_id), admin, "reject", request, data.reason
+    )
 
 
 @admin_router.post("/{seller_id}/suspend", response_model=SellerOut)
-async def admin_suspend(seller_id: uuid.UUID, data: ReasonIn, session: DB, request: Request,
-                        admin: Annotated[User, Depends(require_permission("sellers:manage"))]):
-    return await _transition(session, await _get_seller(session, seller_id), admin, "suspend", request, data.reason)
+async def admin_suspend(
+    seller_id: uuid.UUID,
+    data: ReasonIn,
+    session: DB,
+    request: Request,
+    admin: Annotated[User, Depends(require_permission("sellers:manage"))],
+):
+    return await _transition(
+        session, await _get_seller(session, seller_id), admin, "suspend", request, data.reason
+    )
 
 
 @admin_router.post("/{seller_id}/reactivate", response_model=SellerOut)
-async def admin_reactivate(seller_id: uuid.UUID, session: DB, request: Request,
-                           admin: Annotated[User, Depends(require_permission("sellers:manage"))]):
+async def admin_reactivate(
+    seller_id: uuid.UUID,
+    session: DB,
+    request: Request,
+    admin: Annotated[User, Depends(require_permission("sellers:manage"))],
+):
     return await _transition(session, await _get_seller(session, seller_id), admin, "reactivate", request)
 
 
 @admin_router.patch("/{seller_id}/commission", response_model=SellerOut)
-async def admin_set_commission(seller_id: uuid.UUID, data: CommissionIn, session: DB, request: Request,
-                               admin: Annotated[User, Depends(require_permission("commissions:manage"))]):
+async def admin_set_commission(
+    seller_id: uuid.UUID,
+    data: CommissionIn,
+    session: DB,
+    request: Request,
+    admin: Annotated[User, Depends(require_permission("commissions:manage"))],
+):
     seller = await _get_seller(session, seller_id)
     before = {"commission_rate_bps": seller.commission_rate_bps}
     seller.commission_rate_bps = data.commission_rate_bps
-    audit(session, actor=admin, action="seller.commission_changed", entity_type="seller", entity_id=seller.id,
-          before=before, after={"commission_rate_bps": data.commission_rate_bps}, request=request)
+    audit(
+        session,
+        actor=admin,
+        action="seller.commission_changed",
+        entity_type="seller",
+        entity_id=seller.id,
+        before=before,
+        after={"commission_rate_bps": data.commission_rate_bps},
+        request=request,
+    )
     await session.commit()
     return service.seller_out(seller)

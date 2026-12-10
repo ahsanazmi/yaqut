@@ -40,7 +40,9 @@ class Inventory(Base):
     low_stock_threshold: Mapped[int] = mapped_column(Integer, default=2)
     channel_buffer: Mapped[int] = mapped_column(Integer, default=0)  # held back from external channels
     version: Mapped[int] = mapped_column(Integer, default=0)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
 
     @property
     def available(self) -> int | None:
@@ -58,7 +60,9 @@ class InventoryReservation(Base):
         Index("ix_inventory_reservations_source", "source_type", "source_id"),
     )
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    variant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("product_variants.id", ondelete="CASCADE"), index=True)
+    variant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("product_variants.id", ondelete="CASCADE"), index=True
+    )
     quantity: Mapped[int] = mapped_column(Integer)
     channel: Mapped[str] = mapped_column(String(32), default="web")
     source_type: Mapped[str] = mapped_column(String(32))  # order_item | marketplace_order_item
@@ -75,7 +79,9 @@ class InventoryMovement(Base):
     __tablename__ = "inventory_movements"
     __table_args__ = (CheckConstraint(check_in("reason", MOVEMENT_REASONS), name="reason"),)
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    variant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("product_variants.id", ondelete="CASCADE"), index=True)
+    variant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("product_variants.id", ondelete="CASCADE"), index=True
+    )
     delta_on_hand: Mapped[int] = mapped_column(Integer, default=0)
     delta_reserved: Mapped[int] = mapped_column(Integer, default=0)
     on_hand_after: Mapped[int] = mapped_column(Integer)

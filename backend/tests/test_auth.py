@@ -42,7 +42,9 @@ async def test_register_duplicate_email_conflict(client):
 
 @pytest.mark.parametrize("pw", ["short1", "allletters", "12345678901"])
 async def test_register_rejects_weak_passwords(client, pw):
-    r = await client.post("/api/v1/auth/register", json={"email": unique_email(), "password": pw, "full_name": "X Y"})
+    r = await client.post(
+        "/api/v1/auth/register", json={"email": unique_email(), "password": pw, "full_name": "X Y"}
+    )
     assert r.status_code == 422
 
 
@@ -119,7 +121,9 @@ async def test_logout_revokes_refresh():
 
 async def test_email_verification_flow(client):
     email = unique_email()
-    r = await client.post("/api/v1/auth/register", json={"email": email, "password": "abcd1234xyz", "full_name": "V U"})
+    r = await client.post(
+        "/api/v1/auth/register", json={"email": email, "password": "abcd1234xyz", "full_name": "V U"}
+    )
     user_id = r.json()["user"]["id"]
     token = await _latest_token(user_id, "user.email_verification_requested")
     r = await client.post("/api/v1/auth/verify-email", json={"token": token})

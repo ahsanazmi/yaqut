@@ -8,7 +8,12 @@ APPLICATION = {
     "business_type": "individual",
     "contact_phone": "+919876543210",
     "pan": "abcde1234f",
-    "address": {"line1": "12 Old City Road", "city": "Hyderabad", "state": "Telangana", "postal_code": "500002"},
+    "address": {
+        "line1": "12 Old City Road",
+        "city": "Hyderabad",
+        "state": "Telangana",
+        "postal_code": "500002",
+    },
     "description": "Traditional Thuluth and Nastaliq calligraphy.",
 }
 
@@ -22,7 +27,11 @@ async def test_full_seller_onboarding_and_approval():
         assert body["status"] == "draft"
         assert body["pan_last4"] == "234F"
         assert "pan" not in body  # full PAN never returned
-        assert set(body["missing_requirements"]) == {"document:pan_card", "document:id_proof", "payout_account"}
+        assert set(body["missing_requirements"]) == {
+            "document:pan_card",
+            "document:id_proof",
+            "payout_account",
+        }
 
         # incomplete submit is rejected with the list of missing items
         r = await c.post("/api/v1/seller/application/submit")
@@ -37,7 +46,11 @@ async def test_full_seller_onboarding_and_approval():
             assert r.status_code == 201, r.text
         r = await c.put(
             "/api/v1/seller/payout-account",
-            json={"account_holder": "Ayesha Siddiqui", "account_number": "123456789012", "ifsc": "hdfc0001234"},
+            json={
+                "account_holder": "Ayesha Siddiqui",
+                "account_number": "123456789012",
+                "ifsc": "hdfc0001234",
+            },
         )
         assert r.status_code == 200 and r.json()["payout_account"]["account_last4"] == "9012"
         r = await c.post("/api/v1/seller/application/submit")
@@ -107,7 +120,9 @@ async def test_suspended_seller_loses_selling_access():
     seller_user, seller = await make_seller()
     admin, _ = await client_for(app, "admin")
     async with admin:
-        r = await admin.post(f"/api/v1/admin/sellers/{seller.id}/suspend", json={"reason": "Policy violation"})
+        r = await admin.post(
+            f"/api/v1/admin/sellers/{seller.id}/suspend", json={"reason": "Policy violation"}
+        )
         assert r.status_code == 200 and r.json()["status"] == "suspended"
     c = await login_client(app, seller_user.email)
     async with c:

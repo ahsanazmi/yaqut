@@ -154,7 +154,9 @@ async def save_application(session: AsyncSession, user: User, data: SellerApplic
     store.description = data.description
     store.city = data.address.city
     if data.shop_slug and data.shop_slug != store.slug:
-        if await session.scalar(select(SellerStore.id).where(SellerStore.slug == data.shop_slug, SellerStore.id != store.id)):
+        if await session.scalar(
+            select(SellerStore.id).where(SellerStore.slug == data.shop_slug, SellerStore.id != store.id)
+        ):
             raise Conflict("That shop URL is taken", code="slug_taken")
         store.slug = data.shop_slug
     return seller
@@ -180,7 +182,9 @@ async def submit_application(session: AsyncSession, seller: SellerProfile) -> No
         raise Conflict("Application already submitted", code="already_submitted")
     missing = missing_requirements(seller)
     if missing:
-        raise ValidationFailed("Your application is incomplete", code="incomplete_application", extra={"missing": missing})
+        raise ValidationFailed(
+            "Your application is incomplete", code="incomplete_application", extra={"missing": missing}
+        )
     seller.status = "submitted"
     seller.rejection_reason = None
     seller.submitted_at = datetime.now(UTC)
@@ -189,7 +193,9 @@ async def submit_application(session: AsyncSession, seller: SellerProfile) -> No
 async def approve(session: AsyncSession, seller: SellerProfile, admin: User) -> None:
     if seller.status not in ("submitted", "rejected"):
         raise Conflict(f"Cannot approve a seller in status '{seller.status}'")
-    if any(d.status == "rejected" for d in seller.documents if d.doc_type in REQUIRED_DOCS) or missing_requirements(seller):
+    if any(
+        d.status == "rejected" for d in seller.documents if d.doc_type in REQUIRED_DOCS
+    ) or missing_requirements(seller):
         raise ValidationFailed("Required documents are missing or rejected", code="documents_incomplete")
     now = datetime.now(UTC)
     for d in seller.documents:
@@ -231,7 +237,9 @@ def require_active(seller: SellerProfile | None) -> SellerProfile:
         raise NotFound("You have not applied to sell yet", code="not_a_seller")
     if seller.status != "approved":
         raise Forbidden(
-            "Your seller account is not active" if seller.status == "suspended" else "Your seller account is awaiting approval",
+            "Your seller account is not active"
+            if seller.status == "suspended"
+            else "Your seller account is awaiting approval",
             code="seller_not_active",
         )
     return seller

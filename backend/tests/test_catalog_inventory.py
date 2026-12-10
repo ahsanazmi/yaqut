@@ -26,10 +26,27 @@ def product_payload(cid: int, **overrides) -> dict:
         "tags": ["Bismillah", "wood", "Wood"],
         "options": [{"name": "Size", "values": ["Small", "Large"]}],
         "variants": [
-            {"sku": f"BSM-S-{sku}", "option1": "Small", "price_paise": 349900, "compare_at_price_paise": 399900,
-             "weight_grams": 900, "length_mm": 450, "width_mm": 300, "height_mm": 20, "stock": 3},
-            {"sku": f"BSM-L-{sku}", "option1": "Large", "price_paise": 599900,
-             "weight_grams": 1800, "length_mm": 900, "width_mm": 600, "height_mm": 25, "stock": 1},
+            {
+                "sku": f"BSM-S-{sku}",
+                "option1": "Small",
+                "price_paise": 349900,
+                "compare_at_price_paise": 399900,
+                "weight_grams": 900,
+                "length_mm": 450,
+                "width_mm": 300,
+                "height_mm": 20,
+                "stock": 3,
+            },
+            {
+                "sku": f"BSM-L-{sku}",
+                "option1": "Large",
+                "price_paise": 599900,
+                "weight_grams": 1800,
+                "length_mm": 900,
+                "width_mm": 600,
+                "height_mm": 25,
+                "stock": 1,
+            },
         ],
         "custom_fields": [{"label": "Name to add", "field_type": "text", "max_length": 40, "rtl": True}],
     }
@@ -56,7 +73,9 @@ async def test_product_lifecycle_create_upload_submit_approve():
         r = await c.post(f"/api/v1/seller/products/{p['id']}/submit")
         assert r.status_code == 422 and "Add at least one image" in r.json()["problems"]
 
-        r = await c.post(f"/api/v1/seller/products/{p['id']}/images", files={"file": ("a.png", png_bytes(), "image/png")})
+        r = await c.post(
+            f"/api/v1/seller/products/{p['id']}/images", files={"file": ("a.png", png_bytes(), "image/png")}
+        )
         assert r.status_code == 201 and len(r.json()["images"]) == 1
         assert r.json()["images"][0]["url"].endswith(".webp")
 
@@ -91,8 +110,17 @@ async def test_non_image_upload_rejected():
 @pytest.mark.parametrize(
     "override, message",
     [
-        ({"options": [], "variants": [{"sku": "A0", "option1": "Small", "price_paise": 100}]}, "undefined option"),
-        ({"options": [], "variants": [{"sku": "A1", "price_paise": 100}, {"sku": "A2", "price_paise": 200}]}, "Define options"),
+        (
+            {"options": [], "variants": [{"sku": "A0", "option1": "Small", "price_paise": 100}]},
+            "undefined option",
+        ),
+        (
+            {
+                "options": [],
+                "variants": [{"sku": "A1", "price_paise": 100}, {"sku": "A2", "price_paise": 200}],
+            },
+            "Define options",
+        ),
         ({"variants": [{"sku": "X1", "option1": "Huge", "price_paise": 100}]}, "must be one of"),
     ],
 )
@@ -122,7 +150,9 @@ async def test_duplicate_sku_across_products_rejected():
     _, variant = await make_product(seller)
     c = await login_client(app, seller_user.email)
     async with c:
-        payload = product_payload(await category_id(), options=[], variants=[{"sku": variant.sku, "price_paise": 1000}])
+        payload = product_payload(
+            await category_id(), options=[], variants=[{"sku": variant.sku, "price_paise": 1000}]
+        )
         r = await c.post("/api/v1/seller/products", json=payload)
         assert r.status_code == 409 and r.json()["code"] == "sku_taken"
 
@@ -160,8 +190,14 @@ async def test_reserve_commit_release_cycle_and_ledger():
     _, variant = await make_product(seller, stock=5)
     async with SessionLocal() as s:
         res = await inventory.reserve(
-            s, [inventory.ReserveLine(variant.id, 2, uuid.uuid4()), inventory.ReserveLine(variant.id, 1, uuid.uuid4())],
-            channel="web", source_type="order_item", ttl=timedelta(minutes=15),
+            s,
+            [
+                inventory.ReserveLine(variant.id, 2, uuid.uuid4()),
+                inventory.ReserveLine(variant.id, 1, uuid.uuid4()),
+            ],
+            channel="web",
+            source_type="order_item",
+            ttl=timedelta(minutes=15),
         )
         await s.commit()
         inv = await s.get(Inventory, variant.id)
@@ -180,8 +216,13 @@ async def test_stock_cannot_drop_below_reserved():
     seller_user, seller = await make_seller()
     _, variant = await make_product(seller, stock=3)
     async with SessionLocal() as s:
-        await inventory.reserve(s, [inventory.ReserveLine(variant.id, 2, uuid.uuid4())], channel="web",
-                                source_type="order_item", ttl=timedelta(minutes=15))
+        await inventory.reserve(
+            s,
+            [inventory.ReserveLine(variant.id, 2, uuid.uuid4())],
+            channel="web",
+            source_type="order_item",
+            ttl=timedelta(minutes=15),
+        )
         await s.commit()
     c = await login_client(app, seller_user.email)
     async with c:
@@ -195,8 +236,13 @@ async def test_made_to_order_is_not_stock_limited():
     _, seller = await make_seller()
     _, variant = await make_product(seller, stock=0, tracking_mode="made_to_order")
     async with SessionLocal() as s:
-        await inventory.reserve(s, [inventory.ReserveLine(variant.id, 5, uuid.uuid4())], channel="web",
-                                source_type="order_item", ttl=None)
+        await inventory.reserve(
+            s,
+            [inventory.ReserveLine(variant.id, 5, uuid.uuid4())],
+            channel="web",
+            source_type="order_item",
+            ttl=None,
+        )
         await s.commit()
         inv = await s.get(Inventory, variant.id)
         assert inv.reserved == 0 and inv.available is None
@@ -206,8 +252,13 @@ async def test_expired_reservations_are_released():
     _, seller = await make_seller()
     _, variant = await make_product(seller, stock=2)
     async with SessionLocal() as s:
-        await inventory.reserve(s, [inventory.ReserveLine(variant.id, 2, uuid.uuid4())], channel="web",
-                                source_type="order_item", ttl=timedelta(seconds=-1))
+        await inventory.reserve(
+            s,
+            [inventory.ReserveLine(variant.id, 2, uuid.uuid4())],
+            channel="web",
+            source_type="order_item",
+            ttl=timedelta(seconds=-1),
+        )
         await s.commit()
         released = await inventory.expire_stale_reservations(s)
         await s.commit()

@@ -40,7 +40,7 @@ export default function StoreSettingsPage() {
     <>
       <PageHeader
         title="Store settings"
-        description={<>Your public shop: <Link className="text-emerald hover:underline" href={`/shop/${s.slug}`}>/shop/{s.slug}</Link></>}
+        description={<>Your public shop: <Link className="text-emerald hover:underline" href={`/artists/${s.slug}`}>/artists/{s.slug}</Link></>}
       />
       <div className="grid gap-6">
         <Panel title="Branding">

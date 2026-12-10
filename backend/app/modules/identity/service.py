@@ -71,17 +71,25 @@ async def _issue_one_time_token(session: AsyncSession, user: User, purpose: str)
     # Invalidate earlier unused tokens of the same purpose.
     await session.execute(
         update(OneTimeToken)
-        .where(OneTimeToken.user_id == user.id, OneTimeToken.purpose == purpose, OneTimeToken.used_at.is_(None))
+        .where(
+            OneTimeToken.user_id == user.id, OneTimeToken.purpose == purpose, OneTimeToken.used_at.is_(None)
+        )
         .values(used_at=_now())
     )
     raw = new_opaque_token()
     ttl = VERIFY_TTL if purpose == "email_verify" else RESET_TTL
     session.add(
         OneTimeToken(
-            user_id=user.id, purpose=purpose, token_hash=hash_token(raw), created_at=_now(), expires_at=_now() + ttl
+            user_id=user.id,
+            purpose=purpose,
+            token_hash=hash_token(raw),
+            created_at=_now(),
+            expires_at=_now() + ttl,
         )
     )
-    event = "user.email_verification_requested" if purpose == "email_verify" else "user.password_reset_requested"
+    event = (
+        "user.email_verification_requested" if purpose == "email_verify" else "user.password_reset_requested"
+    )
     # The raw token is encrypted in the outbox payload so it is never stored in clear text.
     emit(session, event, "user", user.id, user_id=user.id, token_enc=encrypt_str(raw).hex())
 
@@ -133,7 +141,9 @@ async def issue_session(
     return access, raw
 
 
-async def rotate_refresh_token(session: AsyncSession, raw: str, request: Request | None) -> tuple[User, str, str]:
+async def rotate_refresh_token(
+    session: AsyncSession, raw: str, request: Request | None
+) -> tuple[User, str, str]:
     current = await session.scalar(
         select(RefreshToken).where(RefreshToken.token_hash == hash_token(raw)).with_for_update()
     )
@@ -208,7 +218,14 @@ async def reset_password(session: AsyncSession, raw: str, new_password: str, req
     user.email_verified_at = user.email_verified_at or _now()
     await revoke_all_sessions(session, user.id)
     emit(session, "user.password_changed", "user", user.id, user_id=user.id)
-    audit(session, actor=user, action="user.password_reset", entity_type="user", entity_id=user.id, request=request)
+    audit(
+        session,
+        actor=user,
+        action="user.password_reset",
+        entity_type="user",
+        entity_id=user.id,
+        request=request,
+    )
     return user
 
 
@@ -220,4 +237,11 @@ async def change_password(
     user.password_hash = hash_password(new)
     await revoke_all_sessions(session, user.id)
     emit(session, "user.password_changed", "user", user.id, user_id=user.id)
-    audit(session, actor=user, action="user.password_change", entity_type="user", entity_id=user.id, request=request)
+    audit(
+        session,
+        actor=user,
+        action="user.password_change",
+        entity_type="user",
+        entity_id=user.id,
+        request=request,
+    )

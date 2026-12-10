@@ -138,19 +138,23 @@ async def reserve(
     for variant_id in sorted(totals, key=str):
         qty = totals[variant_id]
         row = (
-            await session.execute(
-                update(tbl)
-                .where(
-                    tbl.c.variant_id == variant_id,
-                    (tbl.c.tracking_mode != "tracked") | (tbl.c.on_hand - tbl.c.reserved >= qty),
+            (
+                await session.execute(
+                    update(tbl)
+                    .where(
+                        tbl.c.variant_id == variant_id,
+                        (tbl.c.tracking_mode != "tracked") | (tbl.c.on_hand - tbl.c.reserved >= qty),
+                    )
+                    .values(
+                        reserved=tbl.c.reserved + case((tbl.c.tracking_mode == "tracked", qty), else_=0),
+                        version=tbl.c.version + 1,
+                    )
+                    .returning(tbl.c.on_hand, tbl.c.reserved, tbl.c.tracking_mode)
                 )
-                .values(
-                    reserved=tbl.c.reserved + case((tbl.c.tracking_mode == "tracked", qty), else_=0),
-                    version=tbl.c.version + 1,
-                )
-                .returning(tbl.c.on_hand, tbl.c.reserved, tbl.c.tracking_mode)
             )
-        ).mappings().first()
+            .mappings()
+            .first()
+        )
         if row is None:
             current = await session.get(Inventory, variant_id)
             available = (current.on_hand - current.reserved) if current else 0
@@ -159,7 +163,9 @@ async def reserve(
                 extra={"variant_id": str(variant_id), "available": max(available, 0)},
             )
         if row["tracking_mode"] == "tracked":
-            session.add(_movement(row, variant_id, 0, qty, "reserve", channel=channel, reference_type=source_type))
+            session.add(
+                _movement(row, variant_id, 0, qty, "reserve", channel=channel, reference_type=source_type)
+            )
 
     expires = _now() + ttl if ttl else None
     reservations = [
@@ -188,7 +194,9 @@ async def _resolve(
             continue  # idempotent
         if new_status == "committed":
             values = {
-                "on_hand": case((tbl.c.tracking_mode == "tracked", tbl.c.on_hand - res.quantity), else_=tbl.c.on_hand),
+                "on_hand": case(
+                    (tbl.c.tracking_mode == "tracked", tbl.c.on_hand - res.quantity), else_=tbl.c.on_hand
+                ),
                 "reserved": case(
                     (tbl.c.tracking_mode == "tracked", tbl.c.reserved - res.quantity), else_=tbl.c.reserved
                 ),
@@ -202,13 +210,17 @@ async def _resolve(
             }
             d_on_hand, d_reserved = 0, -res.quantity
         row = (
-            await session.execute(
-                update(tbl)
-                .where(tbl.c.variant_id == res.variant_id)
-                .values(**values, version=tbl.c.version + 1)
-                .returning(tbl.c.on_hand, tbl.c.reserved, tbl.c.tracking_mode)
+            (
+                await session.execute(
+                    update(tbl)
+                    .where(tbl.c.variant_id == res.variant_id)
+                    .values(**values, version=tbl.c.version + 1)
+                    .returning(tbl.c.on_hand, tbl.c.reserved, tbl.c.tracking_mode)
+                )
             )
-        ).mappings().first()
+            .mappings()
+            .first()
+        )
         res.status = new_status
         res.resolved_at = _now()
         if row and row["tracking_mode"] == "tracked":
@@ -257,7 +269,9 @@ async def commit_reservations(session: AsyncSession, reservations: Sequence[Inve
 async def release_reservations(
     session: AsyncSession, reservations: Sequence[InventoryReservation], *, expired: bool = False
 ) -> int:
-    return await _resolve(session, reservations, "expired" if expired else "released", "expire" if expired else "release")
+    return await _resolve(
+        session, reservations, "expired" if expired else "released", "expire" if expired else "release"
+    )
 
 
 async def restock(
@@ -266,16 +280,28 @@ async def restock(
     """Put returned units back on the shelf."""
     tbl = Inventory.__table__
     row = (
-        await session.execute(
-            update(tbl)
-            .where(tbl.c.variant_id == variant_id, tbl.c.tracking_mode == "tracked")
-            .values(on_hand=tbl.c.on_hand + quantity, version=tbl.c.version + 1)
-            .returning(tbl.c.on_hand, tbl.c.reserved, tbl.c.tracking_mode)
+        (
+            await session.execute(
+                update(tbl)
+                .where(tbl.c.variant_id == variant_id, tbl.c.tracking_mode == "tracked")
+                .values(on_hand=tbl.c.on_hand + quantity, version=tbl.c.version + 1)
+                .returning(tbl.c.on_hand, tbl.c.reserved, tbl.c.tracking_mode)
+            )
         )
-    ).mappings().first()
+        .mappings()
+        .first()
+    )
     if row:
         session.add(
-            _movement(row, variant_id, quantity, 0, "return_restock", reference_type=reference_type, reference_id=reference_id)
+            _movement(
+                row,
+                variant_id,
+                quantity,
+                0,
+                "return_restock",
+                reference_type=reference_type,
+                reference_id=reference_id,
+            )
         )
         _changed(session, [variant_id], "return_restock")
 
@@ -296,7 +322,9 @@ async def expire_stale_reservations(session: AsyncSession, limit: int = 500) -> 
     return stale
 
 
-async def available_map(session: AsyncSession, variant_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, Inventory]:
+async def available_map(
+    session: AsyncSession, variant_ids: Sequence[uuid.UUID]
+) -> dict[uuid.UUID, Inventory]:
     if not variant_ids:
         return {}
     rows = (await session.scalars(select(Inventory).where(Inventory.variant_id.in_(variant_ids)))).all()

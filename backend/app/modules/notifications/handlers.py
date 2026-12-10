@@ -31,8 +31,10 @@ async def send_verification(session: AsyncSession, event: OutboxEvent) -> None:
         template="verify_email",
         subject="Verify your email address",
         title=f"Welcome, {user.full_name}",
-        paragraphs=["Please confirm your email address to finish setting up your account.",
-                    "This link expires in 48 hours."],
+        paragraphs=[
+            "Please confirm your email address to finish setting up your account.",
+            "This link expires in 48 hours.",
+        ],
         cta=("Verify email", f"{SITE}/verify-email?token={token}"),
     )
 
@@ -50,8 +52,10 @@ async def send_password_reset(session: AsyncSession, event: OutboxEvent) -> None
         template="password_reset",
         subject="Reset your password",
         title="Reset your password",
-        paragraphs=["We received a request to reset your password. The link expires in 1 hour.",
-                    "If you did not request this, you can ignore this email."],
+        paragraphs=[
+            "We received a request to reset your password. The link expires in 1 hour.",
+            "If you did not request this, you can ignore this email.",
+        ],
         cta=("Choose a new password", f"{SITE}/reset-password?token={token}"),
     )
 
@@ -68,6 +72,8 @@ async def send_password_changed(session: AsyncSession, event: OutboxEvent) -> No
         template="password_changed",
         subject="Your password was changed",
         title="Password changed",
-        paragraphs=["Your password was just changed and all other sessions were signed out.",
-                    "If this wasn't you, reset your password immediately and contact support."],
+        paragraphs=[
+            "Your password was just changed and all other sessions were signed out.",
+            "If this wasn't you, reset your password immediately and contact support.",
+        ],
     )

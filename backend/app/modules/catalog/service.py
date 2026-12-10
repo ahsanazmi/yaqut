@@ -159,7 +159,11 @@ async def _apply(
             variant.position = pos
             seen.add(variant.id)
             inv = await session.get(Inventory, variant.id)
-            if inv and (inv.on_hand != vin.stock or inv.tracking_mode != mode or inv.low_stock_threshold != vin.low_stock_threshold):
+            if inv and (
+                inv.on_hand != vin.stock
+                or inv.tracking_mode != mode
+                or inv.low_stock_threshold != vin.low_stock_threshold
+            ):
                 await inventory.adjust_stock(
                     session,
                     variant.id,
@@ -194,7 +198,9 @@ async def _apply(
     _refresh_derived(product)
 
 
-async def create_product(session: AsyncSession, seller: SellerProfile, data: ProductIn, actor_id: uuid.UUID) -> Product:
+async def create_product(
+    session: AsyncSession, seller: SellerProfile, data: ProductIn, actor_id: uuid.UUID
+) -> Product:
     product = Product(
         seller_id=seller.id,
         category_id=data.category_id,
@@ -241,7 +247,9 @@ async def submit_for_review(product: Product) -> None:
         raise Conflict(f"Cannot submit a product in status '{product.status}'")
     problems = publish_problems(product)
     if problems:
-        raise ValidationFailed("This product is not ready to publish", code="not_publishable", extra={"problems": problems})
+        raise ValidationFailed(
+            "This product is not ready to publish", code="not_publishable", extra={"problems": problems}
+        )
     product.status = "pending_review"
     product.moderation_note = None
 
@@ -337,11 +345,21 @@ def product_out(
         tags=[t.name for t in p.tags],
         options=p.options or [],
         images=[
-            ImageOut(id=i.id, url=public_url(i.storage_key), alt_text=i.alt_text, width=i.width, height=i.height, sort_order=i.sort_order)
+            ImageOut(
+                id=i.id,
+                url=public_url(i.storage_key),
+                alt_text=i.alt_text,
+                width=i.width,
+                height=i.height,
+                sort_order=i.sort_order,
+            )
             for i in p.images
         ],
         variants=[variant_out(v, inv.get(v.id), seller_view) for v in variants],
-        custom_fields=[CustomFieldOut(id=f.id, **{k: getattr(f, k) for k in CustomFieldOut.model_fields if k != "id"}) for f in p.custom_fields],
+        custom_fields=[
+            CustomFieldOut(id=f.id, **{k: getattr(f, k) for k in CustomFieldOut.model_fields if k != "id"})
+            for f in p.custom_fields
+        ],
         min_price_paise=p.min_price_paise,
         rating_avg=float(p.rating_avg or 0),
         rating_count=p.rating_count,
@@ -350,8 +368,13 @@ def product_out(
         created_at=p.created_at,
         updated_at=p.updated_at,
         store=StoreBrief(
-            id=store.id, slug=store.slug, name=store.name, city=store.city, logo_url=public_url(store.logo_key),
-            rating_avg=float(store.rating_avg or 0), rating_count=store.rating_count,
+            id=store.id,
+            slug=store.slug,
+            name=store.name,
+            city=store.city,
+            logo_url=public_url(store.logo_key),
+            rating_avg=float(store.rating_avg or 0),
+            rating_count=store.rating_count,
         )
         if store
         else None,

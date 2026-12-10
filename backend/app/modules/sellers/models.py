@@ -28,7 +28,9 @@ class SellerProfile(UUIDPk, Timestamps, Base):
     __table_args__ = (
         CheckConstraint(check_in("status", SELLER_STATUSES), name="status"),
         CheckConstraint(check_in("business_type", BUSINESS_TYPES), name="business_type"),
-        CheckConstraint("commission_rate_bps IS NULL OR commission_rate_bps BETWEEN 0 AND 10000", name="commission"),
+        CheckConstraint(
+            "commission_rate_bps IS NULL OR commission_rate_bps BETWEEN 0 AND 10000", name="commission"
+        ),
     )
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), unique=True)
     legal_name: Mapped[str] = mapped_column(String(160))
@@ -52,7 +54,9 @@ class SellerProfile(UUIDPk, Timestamps, Base):
 
 class SellerStore(UUIDPk, Timestamps, Base):
     __tablename__ = "seller_stores"
-    seller_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("seller_profiles.id", ondelete="CASCADE"), unique=True)
+    seller_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("seller_profiles.id", ondelete="CASCADE"), unique=True
+    )
     slug: Mapped[str] = mapped_column(CITEXT, unique=True)
     name: Mapped[str] = mapped_column(String(120))
     tagline: Mapped[str | None] = mapped_column(String(160))
@@ -72,7 +76,9 @@ class SellerDocument(UUIDPk, Timestamps, Base):
         CheckConstraint(check_in("doc_type", DOC_TYPES), name="doc_type"),
         CheckConstraint(check_in("status", DOC_STATUSES), name="status"),
     )
-    seller_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("seller_profiles.id", ondelete="CASCADE"), index=True)
+    seller_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("seller_profiles.id", ondelete="CASCADE"), index=True
+    )
     doc_type: Mapped[str] = mapped_column(String(32))
     storage_key: Mapped[str] = mapped_column(String(255))  # private bucket
     content_type: Mapped[str] = mapped_column(String(64))
@@ -90,7 +96,9 @@ class SellerPayoutAccount(UUIDPk, Timestamps, Base):
     """Bank details for payouts. The account number is encrypted at rest."""
 
     __tablename__ = "seller_payout_accounts"
-    seller_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("seller_profiles.id", ondelete="CASCADE"), unique=True)
+    seller_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("seller_profiles.id", ondelete="CASCADE"), unique=True
+    )
     account_holder: Mapped[str] = mapped_column(String(120))
     account_number_encrypted: Mapped[bytes] = mapped_column(LargeBinary)
     account_last4: Mapped[str] = mapped_column(String(4))

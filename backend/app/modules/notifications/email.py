@@ -50,7 +50,13 @@ def send_email(to: str, subject: str, html_body: str, text_body: str) -> str | N
         r = httpx.post(
             "https://api.resend.com/emails",
             headers={"Authorization": f"Bearer {settings.resend_api_key.get_secret_value()}"},
-            json={"from": settings.email_from, "to": [to], "subject": subject, "html": html_body, "text": text_body},
+            json={
+                "from": settings.email_from,
+                "to": [to],
+                "subject": subject,
+                "html": html_body,
+                "text": text_body,
+            },
             timeout=15,
         )
         r.raise_for_status()

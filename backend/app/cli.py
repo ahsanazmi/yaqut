@@ -1,7 +1,7 @@
 """Operational commands.
 
-    python -m app.cli create-admin --email you@example.com --name "Your Name" [--role super_admin]
-    python -m app.cli relay-outbox           # process pending domain events once
+python -m app.cli create-admin --email you@example.com --name "Your Name" [--role super_admin]
+python -m app.cli relay-outbox           # process pending domain events once
 """
 
 import argparse

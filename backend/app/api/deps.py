@@ -102,4 +102,6 @@ def require_verified_email(user: CurrentUser) -> User:
     return user
 
 
-StaffUser = Annotated[User, Depends(require_roles("admin", "super_admin", "finance", "catalog_moderator", "support"))]
+StaffUser = Annotated[
+    User, Depends(require_roles("admin", "super_admin", "finance", "catalog_moderator", "support"))
+]

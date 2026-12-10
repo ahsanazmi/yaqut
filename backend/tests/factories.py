@@ -35,7 +35,14 @@ async def make_seller(status: str = "approved") -> tuple[User, SellerProfile]:
         )
         s.add(seller)
         await s.flush()
-        s.add(SellerStore(seller_id=seller.id, slug=f"shop-{uuid.uuid4().hex[:8]}", name="Test Atelier", city="Hyderabad"))
+        s.add(
+            SellerStore(
+                seller_id=seller.id,
+                slug=f"shop-{uuid.uuid4().hex[:8]}",
+                name="Test Atelier",
+                city="Hyderabad",
+            )
+        )
         await s.commit()
         return user, seller
 
@@ -71,8 +78,14 @@ async def make_product(
         s.add(p)
         await s.flush()
         v = ProductVariant(
-            product_id=p.id, seller_id=seller.id, sku=f"SKU-{uuid.uuid4().hex[:6]}", price_paise=price,
-            weight_grams=weight, length_mm=600, width_mm=400, height_mm=30,
+            product_id=p.id,
+            seller_id=seller.id,
+            sku=f"SKU-{uuid.uuid4().hex[:6]}",
+            price_paise=price,
+            weight_grams=weight,
+            length_mm=600,
+            width_mm=400,
+            height_mm=30,
         )
         s.add(v)
         s.add(ProductImage(product_id=p.id, storage_key="test/x.webp", sort_order=0))

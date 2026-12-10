@@ -1,7 +1,10 @@
 from fastapi import APIRouter
 
 from app.api import health
+from app.modules.cart import router as cart
+from app.modules.catalog import public as catalog_public
 from app.modules.catalog import router as catalog
+from app.modules.customers import router as customers
 from app.modules.identity.router import router as auth_router
 from app.modules.notifications.router import router as notifications_router
 from app.modules.sellers import router as sellers
@@ -16,3 +19,7 @@ api_router.include_router(catalog.seller_router)
 api_router.include_router(catalog.admin_router)
 api_router.include_router(catalog.public_router)
 api_router.include_router(notifications_router)
+api_router.include_router(catalog_public.router)
+api_router.include_router(cart.router)
+api_router.include_router(cart.wishlist_router)
+api_router.include_router(customers.router)

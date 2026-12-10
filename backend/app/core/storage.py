@@ -112,9 +112,7 @@ def upload_private_document(data: bytes, prefix: str) -> StoredObject:
         body, _, _ = process_image(data, max_side=3000)
         content_type, ext = "image/webp", "webp"
     key = f"{prefix}/{uuid.uuid4().hex}.{ext}"
-    _client().put_object(
-        Bucket=settings.s3_private_bucket, Key=key, Body=body, ContentType=content_type
-    )
+    _client().put_object(Bucket=settings.s3_private_bucket, Key=key, Body=body, ContentType=content_type)
     return StoredObject(key, content_type, len(body), hashlib.sha256(body).hexdigest())
 
 
