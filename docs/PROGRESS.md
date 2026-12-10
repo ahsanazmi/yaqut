@@ -21,3 +21,4 @@ Brand name "Qalam" is a placeholder (frontend/src/lib/site.ts).
 |---|---|---|
 | 1 Architecture | ✅ | docs/ARCHITECTURE_PLAN.md, git init |
 | 2 Setup | ✅ | Compose (Postgres :5433, Redis :6380, Mailpit :8025, SeaweedFS :8333), FastAPI core, Alembic, Celery, Next.js 16 + shadcn theme, CI |
+| 3 Auth & RBAC | ✅ | Argon2id, JWT access (15m) + rotating refresh with reuse detection, HttpOnly cookies + CSRF double-submit, roles/permissions seeded, email verify, password reset, Google OAuth (code present; untested until credentials exist), outbox + email, audit log, rate limits, `python -m app.cli create-admin`. 18 API tests. Frontend auth pages + proxy.ts |

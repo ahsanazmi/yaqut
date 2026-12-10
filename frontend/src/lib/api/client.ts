@@ -102,7 +102,8 @@ export async function api<T = unknown>(path: string, opts: Options = {}): Promis
     });
 
   let res = await doFetch();
-  if (res.status === 401 && !skipRefresh && !path.startsWith("/auth/")) {
+  const refreshable = !path.startsWith("/auth/") || path === "/auth/me";
+  if (res.status === 401 && !skipRefresh && refreshable && readCookie("logged_in")) {
     if (await refreshSession()) {
       h.set("X-CSRF-Token", readCookie("csrf_token") ?? "");
       res = await doFetch();
