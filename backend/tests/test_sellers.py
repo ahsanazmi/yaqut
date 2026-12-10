@@ -100,7 +100,7 @@ async def test_role_isolation_customer_seller_admin():
     async with customer:
         assert (await customer.get("/api/v1/admin/sellers")).status_code == 403
         assert (await customer.get("/api/v1/admin/products")).status_code == 403
-        assert (await customer.get("/api/v1/seller/products")).status_code == 404  # never applied
+        assert (await customer.get("/api/v1/seller/products")).status_code == 403  # never applied
 
     seller_user, _ = await make_seller()
     seller = await login_client(app, seller_user.email)

@@ -10,6 +10,7 @@ import {
   MessageSquare,
   Package,
   Receipt,
+  RotateCcw,
   Star,
   Store,
   Wallet,
@@ -21,6 +22,7 @@ import { useMe } from "@/hooks/use-auth";
 const NAV: NavItem[] = [
   { href: "/seller", label: "Dashboard", icon: LayoutDashboard, exact: true },
   { href: "/seller/orders", label: "Orders", icon: Receipt },
+  { href: "/seller/returns", label: "Returns", icon: RotateCcw },
   { href: "/seller/products", label: "Products", icon: Package },
   { href: "/seller/inventory", label: "Inventory", icon: Boxes },
   { href: "/seller/finance", label: "Earnings & payouts", icon: Wallet },

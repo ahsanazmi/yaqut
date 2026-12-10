@@ -12,3 +12,4 @@ from app.modules.payments import models as payments  # noqa: F401
 from app.modules.platform import models as platform  # noqa: F401
 from app.modules.promotions import models as promotions  # noqa: F401
 from app.modules.sellers import models as sellers  # noqa: F401
+from app.modules.shipping import models as shipping  # noqa: F401

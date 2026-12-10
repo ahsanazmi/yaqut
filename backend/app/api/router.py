@@ -8,6 +8,7 @@ from app.modules.customers import router as customers
 from app.modules.identity.router import router as auth_router
 from app.modules.notifications.router import router as notifications_router
 from app.modules.orders import router as orders
+from app.modules.orders import seller_router as seller_orders
 from app.modules.payments import router as payments
 from app.modules.sellers import router as sellers
 
@@ -28,3 +29,5 @@ api_router.include_router(customers.router)
 api_router.include_router(orders.checkout_router)
 api_router.include_router(orders.orders_router)
 api_router.include_router(payments.router)
+api_router.include_router(orders.returns_router)
+api_router.include_router(seller_orders.router)

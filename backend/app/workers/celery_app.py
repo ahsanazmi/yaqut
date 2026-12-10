@@ -21,6 +21,8 @@ celery_app.conf.update(
         "expire-unpaid-orders": {"task": "orders.expire_unpaid", "schedule": 60.0},
         "expire-reservations": {"task": "inventory.expire_reservations", "schedule": 120.0},
         "retry-refunds": {"task": "payments.retry_refunds", "schedule": 600.0},
+        "auto-cancel-unaccepted": {"task": "orders.auto_cancel_unaccepted", "schedule": 900.0},
+        "release-matured-funds": {"task": "ledger.release_matured_funds", "schedule": 3600.0},
     },
 )
 

@@ -107,3 +107,146 @@ async def order_cancelled(session: AsyncSession, event: OutboxEvent) -> None:
         event.payload.get("reason") or "",
         f"/account/orders/{order.order_number}",
     )
+
+
+async def _customer_of(session: AsyncSession, so: SellerOrder) -> tuple[Order | None, User | None]:
+    order = await session.get(Order, so.order_id)
+    user = await session.get(User, order.customer_id) if order else None
+    return order, user
+
+
+@on("seller_order.shipped")
+async def seller_order_shipped(session: AsyncSession, event: OutboxEvent) -> None:
+    from sqlalchemy import select
+
+    from app.modules.shipping.models import Shipment
+
+    so = await session.get(SellerOrder, uuid.UUID(event.payload["seller_order_id"]))
+    if so is None:
+        return
+    order, user = await _customer_of(session, so)
+    if not order or not user:
+        return
+    shipment = await session.scalar(
+        select(Shipment).where(Shipment.seller_order_id == so.id).order_by(Shipment.created_at.desc())
+    )
+    link = f"/account/orders/{order.order_number}"
+    notify(
+        session,
+        user.id,
+        "order.shipped",
+        f"Your parcel from {so.store_name} is on its way",
+        f"{shipment.carrier} {shipment.tracking_number}" if shipment else "",
+        link,
+    )
+    tracking = shipment.tracking_url if shipment and shipment.tracking_url else f"{SITE}{link}"
+    await deliver_email(
+        session,
+        user_id=user.id,
+        to=order.contact_email,
+        template="order_shipped",
+        subject=f"Shipped: {so.sub_order_number}",
+        title="Your parcel is on its way",
+        paragraphs=[
+            f"{so.store_name} has shipped part of order {order.order_number}.",
+            *(
+                [f"Courier: {shipment.carrier} · tracking number {shipment.tracking_number}"]
+                if shipment
+                else []
+            ),
+        ],
+        cta=("Track parcel", tracking),
+    )
+
+
+@on("seller_order.delivered")
+async def seller_order_delivered(session: AsyncSession, event: OutboxEvent) -> None:
+    so = await session.get(SellerOrder, uuid.UUID(event.payload["seller_order_id"]))
+    if so is None:
+        return
+    order, user = await _customer_of(session, so)
+    if order and user:
+        notify(
+            session,
+            user.id,
+            "order.delivered",
+            f"Delivered: parcel from {so.store_name}",
+            "We hope you love it. You can review it from your order page.",
+            f"/account/orders/{order.order_number}",
+        )
+
+
+async def _parcel_cancelled(session: AsyncSession, event: OutboxEvent, verb: str) -> None:
+    so = await session.get(SellerOrder, uuid.UUID(event.payload["seller_order_id"]))
+    if so is None:
+        return
+    order, user = await _customer_of(session, so)
+    if not order or not user:
+        return
+    reason = event.payload.get("reason") or ""
+    refund_line = (
+        f"A refund of {_rupees(so.refunded_paise)} has been issued to your original payment method; "
+        "banks usually take 5–7 working days."
+        if so.refunded_paise
+        else "You have not been charged for this parcel."
+    )
+    link = f"/account/orders/{order.order_number}"
+    notify(session, user.id, f"order.parcel_{verb}", f"Parcel {so.sub_order_number} {verb}", reason, link)
+    await deliver_email(
+        session,
+        user_id=user.id,
+        to=order.contact_email,
+        template=f"parcel_{verb}",
+        subject=f"Parcel {so.sub_order_number} {verb}",
+        title=f"Part of your order was {verb}",
+        paragraphs=[f"{so.store_name}: {reason}" if reason else so.store_name, refund_line],
+        cta=("View order", f"{SITE}{link}"),
+    )
+
+
+@on("seller_order.rejected")
+async def seller_order_rejected(session: AsyncSession, event: OutboxEvent) -> None:
+    await _parcel_cancelled(session, event, "declined")
+
+
+@on("seller_order.cancelled")
+async def seller_order_cancelled(session: AsyncSession, event: OutboxEvent) -> None:
+    await _parcel_cancelled(session, event, "cancelled")
+
+
+@on("return.requested")
+async def return_requested(session: AsyncSession, event: OutboxEvent) -> None:
+    so = await session.get(SellerOrder, uuid.UUID(event.payload["seller_order_id"]))
+    seller = await session.get(SellerProfile, so.seller_id) if so else None
+    if seller:
+        notify(
+            session,
+            seller.user_id,
+            "return.requested",
+            f"Return requested on {so.sub_order_number}",
+            "Please review it within 48 hours.",
+            "/seller/returns",
+        )
+
+
+async def _return_update(session: AsyncSession, event: OutboxEvent, title: str, body: str) -> None:
+    from app.modules.orders.models import ReturnRequest
+
+    rr = await session.get(ReturnRequest, uuid.UUID(event.payload["return_id"]))
+    if rr:
+        notify(session, rr.customer_id, event.event_type, title, body, "/account/returns")
+
+
+@on("return.approved")
+async def return_approved(session: AsyncSession, event: OutboxEvent) -> None:
+    await _return_update(session, event, "Return approved", "Please send the item back to the artist.")
+
+
+@on("return.rejected")
+async def return_rejected(session: AsyncSession, event: OutboxEvent) -> None:
+    await _return_update(session, event, "Return declined", "The artist left a note on your return request.")
+
+
+@on("return.refunded")
+async def return_refunded(session: AsyncSession, event: OutboxEvent) -> None:
+    await _return_update(session, event, "Return refunded", "Your refund has been issued.")

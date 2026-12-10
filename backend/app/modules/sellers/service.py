@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.crypto import encrypt_str, last4
-from app.core.errors import Conflict, Forbidden, NotFound, ValidationFailed
+from app.core.errors import Conflict, Forbidden, ValidationFailed
 from app.core.storage import public_url
 from app.modules.identity.models import Role, User
 from app.modules.sellers.models import SellerDocument, SellerPayoutAccount, SellerProfile, SellerStore
@@ -234,7 +234,7 @@ async def reactivate(seller: SellerProfile) -> None:
 
 def require_active(seller: SellerProfile | None) -> SellerProfile:
     if seller is None:
-        raise NotFound("You have not applied to sell yet", code="not_a_seller")
+        raise Forbidden("This area is for approved sellers", code="not_a_seller")
     if seller.status != "approved":
         raise Forbidden(
             "Your seller account is not active"

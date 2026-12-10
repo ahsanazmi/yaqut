@@ -144,3 +144,129 @@ async def accrue_seller_order(session: AsyncSession, seller_order) -> None:
         session, wallet, type="tcs_debit", amount=-so.tcs_paise, description="TCS (GST s.52)", **common
     )
     await post(session, wallet, type="tds_debit", amount=-so.tds_paise, description="TDS (s.194-O)", **common)
+
+
+async def mark_accrued(session: AsyncSession, seller_order) -> None:
+    if seller_order.ledger_accrued_at is None:
+        await accrue_seller_order(session, seller_order)
+        seller_order.ledger_accrued_at = datetime.now(UTC)
+
+
+def _bucket(seller_order) -> str:
+    return "available" if seller_order.funds_released_at else "pending"
+
+
+async def reverse_seller_order(
+    session: AsyncSession, seller_order, *, actor_id: uuid.UUID | None = None
+) -> None:
+    """Undo whatever is still credited for a cancelled/rejected seller order (idempotent)."""
+    so = seller_order
+    if so.ledger_accrued_at is None:
+        return
+    wallet = await wallet_for(session, so.seller_id, lock=True)
+    common = {
+        "bucket": _bucket(so),
+        "source_type": "seller_order_cancel",
+        "source_id": so.id,
+        "seller_order_id": so.id,
+        "actor_id": actor_id,
+    }
+    gross = so.subtotal_paise - so.seller_discount_paise + so.shipping_paise
+    await post(session, wallet, type="refund_debit", amount=-gross, description="Order cancelled", **common)
+    await post(
+        session,
+        wallet,
+        type="commission_reversal",
+        amount=so.commission_paise,
+        description="Commission reversed",
+        **common,
+    )
+    await post(
+        session, wallet, type="tcs_reversal", amount=so.tcs_paise, description="TCS reversed", **common
+    )
+    await post(
+        session, wallet, type="tds_reversal", amount=so.tds_paise, description="TDS reversed", **common
+    )
+
+
+async def reverse_return(
+    session: AsyncSession, seller_order, item, quantity: int, return_id: uuid.UUID, *, actor_id=None
+) -> None:
+    """Debit the seller for returned units: their share of sale, commission, TCS and TDS."""
+    so = seller_order
+    if so.ledger_accrued_at is None:
+        return
+    wallet = await wallet_for(session, so.seller_id, lock=True)
+    item_gross = (item.line_total_paise - item.seller_discount_paise) * quantity // item.quantity
+    item_commission = item.commission_paise * quantity // item.quantity
+    so_items_gross = so.subtotal_paise - so.seller_discount_paise
+    share = (lambda v: v * item_gross // so_items_gross) if so_items_gross > 0 else (lambda v: 0)
+    common = {
+        "bucket": _bucket(so),
+        "source_type": "return",
+        "source_id": return_id,
+        "seller_order_id": so.id,
+        "actor_id": actor_id,
+    }
+    await post(
+        session, wallet, type="refund_debit", amount=-item_gross, description="Customer return", **common
+    )
+    await post(
+        session,
+        wallet,
+        type="commission_reversal",
+        amount=item_commission,
+        description="Commission reversed (return)",
+        **common,
+    )
+    await post(
+        session,
+        wallet,
+        type="tcs_reversal",
+        amount=share(so.tcs_paise),
+        description="TCS reversed (return)",
+        **common,
+    )
+    await post(
+        session,
+        wallet,
+        type="tds_reversal",
+        amount=share(so.tds_paise),
+        description="TDS reversed (return)",
+        **common,
+    )
+
+
+async def release_seller_order_funds(session: AsyncSession, seller_order) -> int:
+    """Move a seller order's net pending balance to available (after the return window)."""
+    from sqlalchemy import func
+
+    so = seller_order
+    if so.funds_released_at or so.ledger_accrued_at is None:
+        return 0
+    wallet = await wallet_for(session, so.seller_id, lock=True)
+    net = await session.scalar(
+        select(func.coalesce(func.sum(WalletTransaction.amount_paise), 0)).where(
+            WalletTransaction.wallet_id == wallet.id,
+            WalletTransaction.seller_order_id == so.id,
+            WalletTransaction.bucket == "pending",
+        )
+    )
+    net = int(net or 0)
+    common = {
+        "type": "release",
+        "source_type": "seller_order_release",
+        "source_id": so.id,
+        "seller_order_id": so.id,
+    }
+    await post(session, wallet, bucket="pending", amount=-net, description="Released to available", **common)
+    await post(
+        session,
+        wallet,
+        bucket="available",
+        amount=net,
+        description=f"Released {so.sub_order_number}",
+        **common,
+    )
+    so.funds_released_at = datetime.now(UTC)
+    return net

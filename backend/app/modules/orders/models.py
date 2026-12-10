@@ -143,8 +143,10 @@ class SellerOrder(UUIDPk, Timestamps, Base):
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     cancel_reason: Mapped[str | None] = mapped_column(String(255))
     seller_note: Mapped[str | None] = mapped_column(Text)
+    ledger_accrued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    funds_released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
-    order: Mapped[Order] = relationship(back_populates="seller_orders", lazy="joined")
+    order: Mapped[Order] = relationship(back_populates="seller_orders", lazy="raise_on_sql")
     items: Mapped[list["OrderItem"]] = relationship(
         back_populates="seller_order", lazy="selectin", order_by="OrderItem.created_at"
     )
@@ -205,3 +207,31 @@ class OrderStatusHistory(Base):
     actor_role: Mapped[str | None] = mapped_column(String(24))  # customer | seller | admin | system
     note: Mapped[str | None] = mapped_column(String(500))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+RETURN_STATUSES = ("requested", "approved", "rejected", "received", "refunded", "cancelled")
+RETURN_REASONS = ("damaged", "wrong_item", "not_as_described", "quality", "changed_mind", "other")
+
+
+class ReturnRequest(UUIDPk, Timestamps, Base):
+    __tablename__ = "return_requests"
+    __table_args__ = (
+        CheckConstraint(check_in("status", RETURN_STATUSES), name="status"),
+        CheckConstraint(check_in("reason", RETURN_REASONS), name="reason"),
+        CheckConstraint("quantity > 0", name="quantity_positive"),
+        Index("ix_return_requests_seller_status", "seller_order_id", "status"),
+    )
+    order_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"), index=True)
+    seller_order_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("seller_orders.id", ondelete="CASCADE"))
+    order_item_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("order_items.id", ondelete="CASCADE"))
+    customer_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    quantity: Mapped[int] = mapped_column(Integer)
+    reason: Mapped[str] = mapped_column(String(24))
+    details: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(16), default="requested")
+    refund_amount_paise: Mapped[int] = mapped_column(BigInteger, default=0)
+    seller_note: Mapped[str | None] = mapped_column(String(500))
+    restock: Mapped[bool | None] = mapped_column()
+    refund_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("refunds.id", ondelete="SET NULL"))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    received_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

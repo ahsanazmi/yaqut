@@ -24,7 +24,7 @@ from app.modules.catalog.models import Product
 from app.modules.customers.models import Address
 from app.modules.identity.models import User
 from app.modules.inventory import service as inventory
-from app.modules.ledger.service import CommissionResolver, accrue_seller_order, bps, included_tax
+from app.modules.ledger.service import CommissionResolver, bps, included_tax, mark_accrued
 from app.modules.orders.models import Order, OrderItem, OrderStatusHistory, SellerOrder
 from app.modules.platform.service import emit, get_setting
 from app.modules.promotions.models import CouponRedemption
@@ -481,7 +481,7 @@ async def _mark_placed(session: AsyncSession, order: Order, *, payment_status: s
     for so in order.seller_orders:
         set_seller_order_status(session, so, "awaiting_acceptance")
         if accrue:
-            await accrue_seller_order(session, so)
+            await mark_accrued(session, so)
         emit(
             session,
             "seller_order.placed",

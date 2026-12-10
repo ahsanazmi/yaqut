@@ -1,7 +1,7 @@
 """Customer checkout and order endpoints."""
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
 from sqlalchemy import or_, select
@@ -15,8 +15,8 @@ from app.core.rate_limit import rate_limit
 from app.modules.cart import service as cart_service
 from app.modules.customers.models import Address
 from app.modules.identity.models import User
-from app.modules.orders import service
-from app.modules.orders.models import Order, OrderStatusHistory
+from app.modules.orders import fulfilment, service
+from app.modules.orders.models import Order, OrderItem, OrderStatusHistory, ReturnRequest, SellerOrder
 from app.modules.orders.schemas import (
     CancelIn,
     CouponIn,
@@ -24,13 +24,18 @@ from app.modules.orders.schemas import (
     OrderOut,
     OrderSummaryOut,
     PlaceOrderIn,
+    ReturnIn,
+    ReturnOut,
     VerifyPaymentIn,
+    return_out,
     seller_order_out,
+    shipment_out,
     summary_out,
 )
 from app.modules.payments import service as payments
 from app.modules.payments.razorpay import RazorpayError, verify_payment_signature
 from app.modules.platform.service import audit
+from app.modules.shipping.models import Shipment
 
 log = get_logger(__name__)
 
@@ -167,7 +172,33 @@ async def _order_out(session, order: Order, *, history: bool = False) -> OrderOu
             )
         ).all()
         hist = [HistoryOut.model_validate(r, from_attributes=True) for r in rows]
-    window_open = order.payment_expires_at is None or order.payment_expires_at > datetime.now(UTC)
+    so_ids = [so.id for so in order.seller_orders]
+    shipments = (
+        (await session.scalars(select(Shipment).where(Shipment.seller_order_id.in_(so_ids)))).all()
+        if so_ids
+        else []
+    )
+    returns = (await session.scalars(select(ReturnRequest).where(ReturnRequest.order_id == order.id))).all()
+    window_days = await fulfilment.return_window_days(session)
+    now = datetime.now(UTC)
+    parcels = []
+    for so in order.seller_orders:
+        out = seller_order_out(so)
+        out.can_cancel = so.status == "awaiting_acceptance"
+        out.shipments = [shipment_out(x) for x in shipments if x.seller_order_id == so.id]
+        items_by_id = {i.id: i for i in so.items}
+        out.returns = [
+            return_out(r, items_by_id.get(r.order_item_id)) for r in returns if r.seller_order_id == so.id
+        ]
+        if so.delivered_at and so.status in ("delivered", "return_requested", "returned"):
+            deadline = so.delivered_at + timedelta(days=window_days)
+            out.return_deadline = deadline
+            if deadline > now:
+                for item_out_ in out.items:
+                    item = items_by_id[item_out_.id]
+                    item_out_.returnable_quantity = await fulfilment.returnable_quantity(session, item)
+        parcels.append(out)
+    window_open = order.payment_expires_at is None or order.payment_expires_at > now
     return OrderOut(
         **{
             k: getattr(order, k)
@@ -176,7 +207,7 @@ async def _order_out(session, order: Order, *, history: bool = False) -> OrderOu
         },
         can_pay=order.payment_method == "razorpay" and order.status == "pending_payment" and window_open,
         can_cancel=order.status == "pending_payment",
-        seller_orders=[seller_order_out(so) for so in order.seller_orders],
+        seller_orders=parcels,
         history=hist,
     )
 
@@ -266,3 +297,97 @@ async def cancel_order(ref: str, user: CurrentUser, session: DB, data: CancelIn 
     )
     await session.commit()
     return await _order_out(session, order, history=True)
+
+
+async def _execute_refunds(session, refund_ids) -> None:
+    for rid in refund_ids:
+        await payments.execute_refund(session, rid)
+        await session.commit()
+
+
+@orders_router.post(
+    "/{ref}/parcels/{seller_order_id}/cancel",
+    response_model=OrderOut,
+    summary="Cancel one seller's part of a paid order before the seller accepts it",
+)
+async def cancel_parcel(
+    ref: str, seller_order_id: uuid.UUID, user: CurrentUser, session: DB, data: CancelIn | None = None
+):
+    order = await _my_order(session, user, ref)
+    if seller_order_id not in {so.id for so in order.seller_orders}:
+        raise NotFound("Parcel not found")
+    so = await fulfilment.lock_seller_order(session, seller_order_id)
+    if so.status != "awaiting_acceptance":
+        raise ValidationFailed(
+            "The artist has already accepted this parcel. Message them to ask about cancelling.",
+            code="not_cancellable",
+        )
+    reason = data.reason if data and data.reason else "Cancelled by customer"
+    refund = await fulfilment.cancel(session, so, user, role="customer", reason=reason)
+    await session.commit()
+    await _execute_refunds(session, [refund.id] if refund else [])
+    return await _order_out(session, order, history=True)
+
+
+@orders_router.post("/{ref}/returns", response_model=ReturnOut, status_code=201, summary="Request a return")
+async def create_return(ref: str, data: ReturnIn, user: CurrentUser, session: DB):
+    order = await _my_order(session, user, ref)
+    item = await session.scalar(
+        select(OrderItem)
+        .where(OrderItem.id == data.order_item_id, OrderItem.order_id == order.id)
+        .with_for_update()
+    )
+    if item is None:
+        raise NotFound("Item not found in this order")
+    rr = await fulfilment.request_return(
+        session,
+        customer=user,
+        order=order,
+        item=item,
+        quantity=data.quantity,
+        reason=data.reason,
+        details=data.details,
+    )
+    await session.commit()
+    return return_out(rr, item, order.order_number)
+
+
+returns_router = APIRouter(prefix="/account/returns", tags=["orders"])
+
+
+@returns_router.get("", response_model=Page[ReturnOut], summary="My return requests")
+async def my_returns(user: CurrentUser, session: DB, params: PageParams = Depends()):
+    stmt = (
+        select(ReturnRequest, OrderItem, Order.order_number, SellerOrder.sub_order_number)
+        .join(OrderItem, OrderItem.id == ReturnRequest.order_item_id)
+        .join(Order, Order.id == ReturnRequest.order_id)
+        .join(SellerOrder, SellerOrder.id == ReturnRequest.seller_order_id)
+        .where(ReturnRequest.customer_id == user.id)
+        .order_by(ReturnRequest.created_at.desc())
+    )
+    rows, total = await paginate(session, stmt, params, scalars=False)
+    return Page(
+        items=[return_out(r, i, num, sub) for r, i, num, sub in rows],
+        total=total,
+        page=params.page,
+        page_size=params.page_size,
+    )
+
+
+@returns_router.post("/{return_id}/cancel", response_model=ReturnOut, summary="Withdraw a return request")
+async def cancel_return(return_id: uuid.UUID, user: CurrentUser, session: DB):
+    rr = await session.scalar(
+        select(ReturnRequest)
+        .where(ReturnRequest.id == return_id, ReturnRequest.customer_id == user.id)
+        .with_for_update()
+    )
+    if rr is None:
+        raise NotFound("Return not found")
+    if rr.status != "requested":
+        raise ValidationFailed("Only pending return requests can be withdrawn", code="not_cancellable")
+    rr.status = "cancelled"
+    item = await session.get(OrderItem, rr.order_item_id)
+    if item and item.status == "return_requested":
+        item.status = "active"
+    await session.commit()
+    return return_out(rr, item)

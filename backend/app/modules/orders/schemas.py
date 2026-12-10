@@ -42,6 +42,7 @@ class OrderItemOut(BaseModel):
     tax_paise: int
     customization: list
     status: str
+    returnable_quantity: int = 0
 
 
 class HistoryOut(BaseModel):
@@ -69,7 +70,11 @@ class SellerOrderOut(BaseModel):
     delivered_at: datetime | None
     cancelled_at: datetime | None
     cancel_reason: str | None
+    can_cancel: bool = False
+    return_deadline: datetime | None = None
     items: list[OrderItemOut]
+    shipments: list["ShipmentOut"] = []
+    returns: list["ReturnOut"] = []
 
 
 class OrderSummaryOut(BaseModel):
@@ -171,3 +176,142 @@ def summary_out(o) -> OrderSummaryOut:
         created_at=o.created_at,
         placed_at=o.placed_at,
     )
+
+
+# ---------------------------------------------------------------- fulfilment & returns
+
+
+class ShipmentOut(BaseModel):
+    id: uuid.UUID
+    direction: str
+    provider: str
+    carrier: str
+    tracking_number: str
+    tracking_url: str | None
+    status: str
+    shipped_at: datetime | None
+    delivered_at: datetime | None
+    events: list
+
+
+class ReturnOut(BaseModel):
+    id: uuid.UUID
+    order_id: uuid.UUID
+    seller_order_id: uuid.UUID
+    order_item_id: uuid.UUID
+    quantity: int
+    reason: str
+    details: str | None
+    status: str
+    refund_amount_paise: int
+    seller_note: str | None
+    restock: bool | None
+    created_at: datetime
+    decided_at: datetime | None
+    received_at: datetime | None
+    product_title: str | None = None
+    image_url: str | None = None
+    order_number: str | None = None
+    sub_order_number: str | None = None
+
+
+class ReturnIn(BaseModel):
+    order_item_id: uuid.UUID
+    quantity: int = Field(ge=1, le=100)
+    reason: Literal["damaged", "wrong_item", "not_as_described", "quality", "changed_mind", "other"]
+    details: str | None = Field(default=None, max_length=2000)
+
+
+class ShipIn(BaseModel):
+    carrier: str = Field(min_length=2, max_length=80)
+    tracking_number: str = Field(min_length=3, max_length=80, pattern=r"^[A-Za-z0-9\-]+$")
+    tracking_url: str | None = Field(default=None, max_length=500, pattern=r"^https://")
+    weight_grams: int | None = Field(default=None, ge=1, le=100000)
+
+
+class ReasonIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=255)
+
+
+class NoteIn(BaseModel):
+    note: str | None = Field(default=None, max_length=500)
+
+
+class ReturnDecisionIn(BaseModel):
+    approve: bool
+    note: str | None = Field(default=None, max_length=500)
+
+
+class ReceiveReturnIn(BaseModel):
+    restock: bool = True
+
+
+class SellerOrderSummaryOut(BaseModel):
+    id: uuid.UUID
+    sub_order_number: str
+    order_number: str
+    status: str
+    payment_method: str
+    customer_name: str
+    city: str | None
+    item_count: int
+    first_item_title: str | None
+    first_item_image: str | None
+    total_paise: int
+    seller_net_paise: int
+    created_at: datetime
+    placed_at: datetime | None
+    open_returns: int = 0
+
+
+class SellerOrderDetailOut(BaseModel):
+    id: uuid.UUID
+    sub_order_number: str
+    order_number: str
+    status: str
+    payment_method: str
+    payment_status: str
+    shipping_address: dict
+    customer_note: str | None
+    subtotal_paise: int
+    discount_paise: int
+    seller_discount_paise: int
+    shipping_paise: int
+    tax_paise: int
+    total_paise: int
+    commission_rate_bps: int
+    commission_paise: int
+    tcs_paise: int
+    tds_paise: int
+    seller_net_paise: int
+    refunded_paise: int
+    seller_note: str | None
+    cancel_reason: str | None
+    placed_at: datetime | None
+    accepted_at: datetime | None
+    shipped_at: datetime | None
+    delivered_at: datetime | None
+    cancelled_at: datetime | None
+    allowed_actions: list[str]
+    items: list[OrderItemOut]
+    shipments: list[ShipmentOut]
+    returns: list[ReturnOut]
+    history: list[HistoryOut]
+
+
+def shipment_out(s) -> ShipmentOut:
+    return ShipmentOut.model_validate(s, from_attributes=True)
+
+
+def return_out(r, item=None, order_number=None, sub_order_number=None) -> ReturnOut:
+    out = ReturnOut.model_validate(r, from_attributes=True)
+    if item is not None:
+        out.product_title = item.product_title
+        out.image_url = public_url(item.image_key) if item.image_key else None
+    out.order_number = order_number
+    out.sub_order_number = sub_order_number
+    return out
+
+
+SellerOrderOut.model_rebuild()
+OrderOut.model_rebuild()

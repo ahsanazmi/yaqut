@@ -225,8 +225,9 @@ async def execute_refund(session: AsyncSession, refund_id: uuid.UUID) -> Refund:
         return refund
     payment = await session.get(Payment, refund.payment_id) if refund.payment_id else None
     if payment is None or not payment.provider_payment_id:
-        refund.status = "processed"  # nothing to send (e.g. COD); settled offline
-        refund.processed_at = _now()
+        # Cash on delivery: there is no online payment to refund. Finance pays it out manually
+        # (bank/UPI) and marks it processed from the admin panel.
+        refund.failure_reason = "Manual refund required (cash on delivery)"
         return refund
     try:
         rzp = await RazorpayClient().refund(
@@ -253,7 +254,11 @@ async def retry_pending_refunds(session_factory: async_sessionmaker, limit: int 
         ids = (
             await session.scalars(
                 select(Refund.id)
-                .where(Refund.status == "pending", Refund.provider_refund_id.is_(None))
+                .where(
+                    Refund.status == "pending",
+                    Refund.provider_refund_id.is_(None),
+                    Refund.payment_id.is_not(None),
+                )
                 .limit(limit)
             )
         ).all()

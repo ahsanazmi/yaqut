@@ -229,6 +229,50 @@ export type OrderItem = {
   tax_paise: number;
   customization: { field_id: string; label: string; value: string; rtl: boolean }[];
   status: string;
+  returnable_quantity: number;
+};
+
+export type Shipment = {
+  id: string;
+  direction: string;
+  provider: string;
+  carrier: string;
+  tracking_number: string;
+  tracking_url: string | null;
+  status: string;
+  shipped_at: string | null;
+  delivered_at: string | null;
+  events: { at: string; status: string; note: string | null }[];
+};
+
+export type ReturnRequest = {
+  id: string;
+  order_id: string;
+  seller_order_id: string;
+  order_item_id: string;
+  quantity: number;
+  reason: string;
+  details: string | null;
+  status: string;
+  refund_amount_paise: number;
+  seller_note: string | null;
+  restock: boolean | null;
+  created_at: string;
+  decided_at: string | null;
+  received_at: string | null;
+  product_title: string | null;
+  image_url: string | null;
+  order_number: string | null;
+  sub_order_number: string | null;
+};
+
+export const RETURN_REASONS: Record<string, string> = {
+  damaged: "Arrived damaged",
+  wrong_item: "Wrong item sent",
+  not_as_described: "Not as described",
+  quality: "Quality issue",
+  changed_mind: "Changed my mind",
+  other: "Other",
 };
 
 export type SellerOrder = {
@@ -247,7 +291,11 @@ export type SellerOrder = {
   delivered_at: string | null;
   cancelled_at: string | null;
   cancel_reason: string | null;
+  can_cancel: boolean;
+  return_deadline: string | null;
   items: OrderItem[];
+  shipments: Shipment[];
+  returns: ReturnRequest[];
 };
 
 export type OrderHistory = {
@@ -303,3 +351,89 @@ export type OrderSummary = {
 };
 
 export type PlaceOrderResponse = { order: Order; payment?: CheckoutPayment; payment_error?: string };
+
+// ---------------------------------------------------------------- seller centre
+
+export type SellerOrderSummary = {
+  id: string;
+  sub_order_number: string;
+  order_number: string;
+  status: string;
+  payment_method: string;
+  customer_name: string;
+  city: string | null;
+  item_count: number;
+  first_item_title: string | null;
+  first_item_image: string | null;
+  total_paise: number;
+  seller_net_paise: number;
+  created_at: string;
+  placed_at: string | null;
+  open_returns: number;
+};
+
+export type SellerOrderDetail = {
+  id: string;
+  sub_order_number: string;
+  order_number: string;
+  status: string;
+  payment_method: string;
+  payment_status: string;
+  shipping_address: Record<string, string | null>;
+  customer_note: string | null;
+  subtotal_paise: number;
+  discount_paise: number;
+  seller_discount_paise: number;
+  shipping_paise: number;
+  tax_paise: number;
+  total_paise: number;
+  commission_rate_bps: number;
+  commission_paise: number;
+  tcs_paise: number;
+  tds_paise: number;
+  seller_net_paise: number;
+  refunded_paise: number;
+  seller_note: string | null;
+  cancel_reason: string | null;
+  placed_at: string | null;
+  accepted_at: string | null;
+  shipped_at: string | null;
+  delivered_at: string | null;
+  cancelled_at: string | null;
+  allowed_actions: ("accept" | "reject" | "ready" | "ship" | "deliver" | "cancel")[];
+  items: OrderItem[];
+  shipments: Shipment[];
+  returns: ReturnRequest[];
+  history: OrderHistory[];
+};
+
+export type WalletBalances = {
+  pending_paise: number;
+  available_paise: number;
+  lifetime_earned_paise: number;
+  lifetime_paid_paise: number;
+};
+
+export type SellerDashboard = {
+  to_accept: number;
+  to_ship: number;
+  in_transit: number;
+  open_returns: number;
+  low_stock: number;
+  sales_30d_paise: number;
+  orders_30d: number;
+  daily_sales: { date: string; total_paise: number }[];
+  wallet: WalletBalances;
+};
+
+export type WalletTx = {
+  id: number;
+  type: string;
+  bucket: "pending" | "available";
+  amount_paise: number;
+  balance_after_paise: number;
+  description: string | null;
+  seller_order_id: string | null;
+  sub_order_number: string | null;
+  created_at: string;
+};

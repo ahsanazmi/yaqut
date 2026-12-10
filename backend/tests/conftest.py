@@ -47,3 +47,6 @@ async def client():
 
 def unique_email(prefix: str = "user") -> str:
     return f"{prefix}-{uuid.uuid4().hex[:10]}@example.com"
+
+
+from tests.checkout_helpers import rzp  # noqa: E402,F401  (fixture: fake Razorpay)
