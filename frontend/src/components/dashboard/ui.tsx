@@ -54,6 +54,7 @@ const STATUS_STYLES: Record<string, string> = {
   pending_approval: "bg-gold/15 text-[#7a5d26] border-gold/30",
   validation_failed: "bg-destructive/10 text-destructive border-destructive/20",
   conflict: "bg-destructive/10 text-destructive border-destructive/20",
+  hidden: "bg-muted text-muted-foreground border-border",
   pending_review: "bg-gold/15 text-[#7a5d26] border-gold/30",
   submitted: "bg-gold/15 text-[#7a5d26] border-gold/30",
   pending: "bg-gold/15 text-[#7a5d26] border-gold/30",

@@ -13,6 +13,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Textarea } from "@/components/ui/textarea";
 import { NativeSelect } from "@/components/dashboard/ui";
 import { usePayOrder } from "@/hooks/use-orders";
+import { MessageSellerButton } from "@/components/messaging/message-seller";
 import { api, ApiError } from "@/lib/api/client";
 import { fmtDateTime, money, titleCase } from "@/lib/format";
 import { RETURN_REASONS, type Order, type OrderItem, type SellerOrder } from "@/lib/types";
@@ -235,7 +236,10 @@ function Parcel({ so, onCancel, onReturn }: { so: SellerOrder; onCancel: () => v
           <span className="text-muted-foreground">{so.sub_order_number} · from </span>
           <Link href={`/artists/${so.store_slug}`} className="font-medium hover:underline">{so.store_name}</Link>
         </span>
-        <StatusBadge status={so.status} />
+        <span className="flex items-center gap-2">
+          <MessageSellerButton sellerOrderId={so.id} storeName={so.store_name} label="Message artist" variant="ghost" />
+          <StatusBadge status={so.status} />
+        </span>
       </div>
       {showSteps && stepIdx >= 0 && (
         <ol className="grid grid-cols-5 gap-1 px-5 pt-4 text-center text-[11px] text-muted-foreground" aria-label="Progress">

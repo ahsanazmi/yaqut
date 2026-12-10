@@ -5,6 +5,7 @@ import { cacheLife, cacheTag } from "next/cache";
 import { Suspense } from "react";
 import { Star } from "lucide-react";
 import { BuyBox } from "@/components/commerce/buy-box";
+import { MessageSellerButton } from "@/components/messaging/message-seller";
 import { Gallery } from "@/components/commerce/gallery";
 import { ProductExtras } from "@/components/commerce/product-extras";
 import { serverGet } from "@/lib/api/server";
@@ -79,7 +80,10 @@ async function ProductView({ params }: { params: PageProps<"/p/[slug]">["params"
           <div className="space-y-6">
             <div className="space-y-3">
               {p.store && (
-                <Link href={`/artists/${p.store.slug}`} className="eyebrow hover:text-ink">{p.store.name}</Link>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <Link href={`/artists/${p.store.slug}`} className="eyebrow hover:text-ink">{p.store.name}</Link>
+                  <MessageSellerButton productId={p.id} storeName={p.store.name} variant="link" className="h-auto px-0 text-xs" />
+                </div>
               )}
               <h1 className="display text-4xl leading-tight md:text-5xl">{p.title}</h1>
               {p.subtitle && <p className="text-arabic text-3xl text-emerald">{p.subtitle}</p>}
