@@ -175,6 +175,7 @@ async def reserve(
             channel=channel,
             source_type=source_type,
             source_id=line.source_id,
+            status="active",
             expires_at=expires,
         )
         for line in lines

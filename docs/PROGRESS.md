@@ -24,7 +24,7 @@ Brand name "Qalam" is a placeholder (frontend/src/lib/site.ts).
 | 3 Auth & RBAC | ✅ | Argon2id, JWT access (15m) + rotating refresh with reuse detection, HttpOnly cookies + CSRF double-submit, roles/permissions seeded, email verify, password reset, Google OAuth (code present; untested until credentials exist), outbox + email, audit log, rate limits, `python -m app.cli create-admin`. 18 API tests. Frontend auth pages + proxy.ts |
 | 4 Seller onboarding & catalog | ✅ | Seller application (PAN encrypted, GSTIN/IFSC/PIN validation), private KYC uploads (magic-byte/decode validated, re-encoded), payout account (encrypted), submit → admin approve/reject/suspend/reactivate (grants seller role), commission override, store branding. Products with up to 3 options → variants (Shopify-style option1..3), custom personalisation fields, sanitized HTML, tags, images (re-encoded WebP, EXIF stripped), moderation workflow. Centralized inventory with atomic reservations (10-way race test: exactly 1 wins), commit/release/expire, append-only movements, `inventory.changed` outbox events. Categories seeded (12). Seller centre + admin moderation UIs. 35 API tests |
 | 5 Storefront | ✅ | Public catalog API (full-text + trigram search, category/price/stock/personalisation filters, sorts, price facets, related, /home, artists, view counter), guest + account cart (HttpOnly cart token, merge on login, live repricing, stock & personalisation validation), wishlist, address book. Frontend: Islamic-inspired storefront (arch frames, Italiana/Jost/Amiri/Nastaliq), home, shop, category, product detail (gallery, variant picker, personalisation, JSON-LD), artists & stores, cart, wishlist, sell landing, account overview/addresses/profile. 43 backend tests; `next build` passes |
-| 6 Checkout, orders & payments | ⏳ | |
+| 6 Checkout, orders & payments | ✅ | Checkout quote (per-seller shipping, GST-inclusive tax, COD rules), platform/seller coupons with exact pro-rata paise allocation and usage limits, idempotent order placement (Idempotency-Key) split into seller sub-orders (CAL-YYYY-NNNNNN-A/B), stock reserved with TTL (online) or committed (COD), Razorpay orders + checkout signature verify + server-side capture/amount check, signed & deduplicated webhooks, late-payment revive-or-auto-refund, refunds table with retry, commission rules (seller > override > category > default), seller wallet ledger (sale credit, commission, TCS, TDS; idempotent), order/seller notifications (email + in-app), Celery beat (outbox relay, unpaid-order expiry, reservation expiry, refund retry). Frontend checkout, order list/detail with pay-now/cancel. 64 backend tests; `next build` passes |
 | 7 Seller fulfilment & shipping | ⏳ | |
 | 8 Admin & finance | ⏳ | |
 | 9 Marketplace framework (sandbox only) | ⏳ | |
@@ -32,4 +32,8 @@ Brand name "Qalam" is a placeholder (frontend/src/lib/site.ts).
 
 ## Not yet verified against real services
 - Google OAuth (needs real client id/secret)
-- Celery worker/beat runtime (outbox relay currently runnable via `python -m app.cli relay-outbox`)
+- Razorpay against the real test-mode API: integration is tested against an in-process fake of the REST API (httpx MockTransport) with real HMAC signatures. Needs RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET / RAZORPAY_WEBHOOK_SECRET (test mode) and a public webhook URL to verify end-to-end
+- TCS (GST s.52) / TDS (s.194-O) rates and base: configurable in settings (`tax`), computed on seller taxable value; needs CA review before launch
+
+## Verified runtime checks
+- Celery worker + beat (Phase 6): `outbox.relay` runs every 10 s via beat; `orders.expire_unpaid`, `inventory.expire_reservations`, `payments.retry_refunds` executed successfully against the dev database

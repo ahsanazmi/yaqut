@@ -1,5 +1,7 @@
 /** API response types (mirrors the FastAPI Pydantic schemas). */
 
+import type { CartLine } from "@/hooks/use-cart";
+
 export type Paged<T> = { items: T[]; total: number; page: number; page_size: number };
 
 export type Category = {
@@ -171,3 +173,133 @@ export const INDIAN_STATES = [
   "Mizoram", "Nagaland", "Odisha", "Puducherry", "Punjab", "Rajasthan", "Sikkim", "Tamil Nadu", "Telangana", "Tripura",
   "Uttar Pradesh", "Uttarakhand", "West Bengal",
 ];
+
+// ---------------------------------------------------------------- checkout & orders
+
+
+export type QuoteGroup = {
+  seller_id: string;
+  store_name: string;
+  store_slug: string;
+  items: (CartLine & { discount_paise: number })[];
+  subtotal_paise: number;
+  discount_paise: number;
+  shipping_paise: number;
+  total_paise: number;
+};
+
+export type Quote = {
+  groups: QuoteGroup[];
+  subtotal_paise: number;
+  discount_paise: number;
+  shipping_paise: number;
+  tax_paise: number;
+  total_paise: number;
+  coupon_code: string | null;
+  coupon_error: string | null;
+  cod_available: boolean;
+  cod_reason: string | null;
+  online_payment_available: boolean;
+  issues: string[];
+};
+
+export type CheckoutPayment = {
+  key_id: string;
+  provider_order_id: string;
+  amount_paise: number;
+  currency: string;
+  order_id: string;
+  order_number: string;
+  expires_at: string | null;
+  prefill: { name?: string; email?: string; contact?: string | null };
+};
+
+export type OrderItem = {
+  id: string;
+  product_id: string | null;
+  product_slug: string;
+  product_title: string;
+  variant_title: string | null;
+  sku: string;
+  image_url: string | null;
+  unit_price_paise: number;
+  quantity: number;
+  line_total_paise: number;
+  discount_paise: number;
+  tax_paise: number;
+  customization: { field_id: string; label: string; value: string; rtl: boolean }[];
+  status: string;
+};
+
+export type SellerOrder = {
+  id: string;
+  sub_order_number: string;
+  status: string;
+  store_name: string;
+  store_slug: string;
+  subtotal_paise: number;
+  discount_paise: number;
+  shipping_paise: number;
+  total_paise: number;
+  refunded_paise: number;
+  accepted_at: string | null;
+  shipped_at: string | null;
+  delivered_at: string | null;
+  cancelled_at: string | null;
+  cancel_reason: string | null;
+  items: OrderItem[];
+};
+
+export type OrderHistory = {
+  to_status: string;
+  from_status: string | null;
+  seller_order_id: string | null;
+  actor_role: string | null;
+  note: string | null;
+  created_at: string;
+};
+
+export type Order = {
+  id: string;
+  order_number: string;
+  status: string;
+  payment_method: "razorpay" | "cod";
+  payment_status: string;
+  subtotal_paise: number;
+  discount_paise: number;
+  shipping_paise: number;
+  tax_paise: number;
+  total_paise: number;
+  refunded_paise: number;
+  coupon_code: string | null;
+  shipping_address: Record<string, string | null>;
+  contact_email: string;
+  contact_phone: string | null;
+  customer_note: string | null;
+  payment_expires_at: string | null;
+  created_at: string;
+  placed_at: string | null;
+  cancelled_at: string | null;
+  cancel_reason: string | null;
+  can_pay: boolean;
+  can_cancel: boolean;
+  seller_orders: SellerOrder[];
+  history: OrderHistory[];
+};
+
+export type OrderSummary = {
+  id: string;
+  order_number: string;
+  status: string;
+  payment_method: string;
+  payment_status: string;
+  total_paise: number;
+  item_count: number;
+  first_item_title: string | null;
+  first_item_image: string | null;
+  store_count: number;
+  created_at: string;
+  placed_at: string | null;
+};
+
+export type PlaceOrderResponse = { order: Order; payment?: CheckoutPayment; payment_error?: string };

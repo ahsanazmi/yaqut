@@ -7,6 +7,8 @@ from app.modules.catalog import router as catalog
 from app.modules.customers import router as customers
 from app.modules.identity.router import router as auth_router
 from app.modules.notifications.router import router as notifications_router
+from app.modules.orders import router as orders
+from app.modules.payments import router as payments
 from app.modules.sellers import router as sellers
 
 api_router = APIRouter()
@@ -23,3 +25,6 @@ api_router.include_router(catalog_public.router)
 api_router.include_router(cart.router)
 api_router.include_router(cart.wishlist_router)
 api_router.include_router(customers.router)
+api_router.include_router(orders.checkout_router)
+api_router.include_router(orders.orders_router)
+api_router.include_router(payments.router)

@@ -163,3 +163,19 @@ async def test_suspended_user_cannot_login(client):
         await s.commit()
     r = await client.post("/api/v1/auth/login", json={"email": user.email, "password": PASSWORD})
     assert r.status_code == 403
+
+
+async def test_password_reset_email_is_actually_delivered(client):
+    from sqlalchemy import select
+
+    from app.core.db import SessionLocal
+    from app.modules.notifications.models import NotificationDelivery
+
+    user = await create_user()
+    assert (await client.post("/api/v1/auth/forgot-password", json={"email": user.email})).status_code == 202
+    await drain_outbox()
+    async with SessionLocal() as s:
+        rows = (
+            await s.scalars(select(NotificationDelivery).where(NotificationDelivery.user_id == user.id))
+        ).all()
+    assert [(d.template, d.status) for d in rows] == [("password_reset", "sent")]

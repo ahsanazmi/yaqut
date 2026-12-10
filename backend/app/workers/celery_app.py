@@ -16,7 +16,12 @@ celery_app.conf.update(
     accept_content=["json"],
     timezone="UTC",
     include=["app.workers.tasks"],
-    beat_schedule={},
+    beat_schedule={
+        "outbox-relay": {"task": "outbox.relay", "schedule": 10.0},
+        "expire-unpaid-orders": {"task": "orders.expire_unpaid", "schedule": 60.0},
+        "expire-reservations": {"task": "inventory.expire_reservations", "schedule": 120.0},
+        "retry-refunds": {"task": "payments.retry_refunds", "schedule": 600.0},
+    },
 )
 
 

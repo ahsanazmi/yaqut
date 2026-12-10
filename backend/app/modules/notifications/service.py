@@ -36,10 +36,11 @@ async def deliver_email(
     cta: tuple[str, str] | None = None,
 ) -> None:
     """Send an email and record the attempt. Raises on failure so the outbox retries."""
-    delivery = NotificationDelivery(user_id=user_id, channel="email", template=template, recipient=to)
+    delivery = NotificationDelivery(
+        user_id=user_id, channel="email", template=template, recipient=to, attempts=1, status="pending"
+    )
     session.add(delivery)
     html_body, text_body = render_email(title, paragraphs, cta)
-    delivery.attempts += 1
     message_id = await asyncio.to_thread(send_email, to, subject, html_body, text_body)
     delivery.status = "sent"
     delivery.provider_message_id = message_id
