@@ -20,6 +20,14 @@ log = get_logger("app")
 async def lifespan(_: FastAPI):
     settings.assert_production_safe()
     log.info("startup", extra={"environment": settings.environment})
+    try:
+        from starlette.concurrency import run_in_threadpool
+
+        from app.core.storage import ensure_buckets
+
+        await run_in_threadpool(ensure_buckets)
+    except Exception:  # noqa: BLE001 - storage outage must not stop the API booting
+        log.warning("storage_unavailable_at_startup")
     yield
     log.info("shutdown")
 

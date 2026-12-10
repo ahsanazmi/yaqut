@@ -23,6 +23,11 @@ class SessionClient(AsyncClient):
             return self
         return await super().__aenter__()
 
+    async def __aexit__(self, *exc):
+        # Keep the client reusable across several `async with` blocks in one test
+        # (ASGITransport holds no sockets, so there is nothing to leak).
+        return None
+
     auto_csrf = True
 
     async def request(self, method, url, **kwargs):

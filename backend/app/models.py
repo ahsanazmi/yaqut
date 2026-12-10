@@ -1,5 +1,9 @@
 """Imports every module's ORM models so they register on Base.metadata (used by Alembic)."""
 
+from app.modules.catalog import models as catalog  # noqa: F401
+from app.modules.customers import models as customers  # noqa: F401
 from app.modules.identity import models as identity  # noqa: F401
+from app.modules.inventory import models as inventory  # noqa: F401
 from app.modules.notifications import models as notifications  # noqa: F401
 from app.modules.platform import models as platform  # noqa: F401
+from app.modules.sellers import models as sellers  # noqa: F401

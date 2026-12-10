@@ -40,14 +40,9 @@ HINT_COOKIE = "logged_in"  # non-sensitive hint for frontend route redirects; ne
 
 
 async def build_user_out(session: AsyncSession, user: User) -> UserOut:
-    try:
-        from app.modules.sellers.models import SellerProfile  # local import: sellers depends on identity
-    except ModuleNotFoundError:  # sellers module arrives in Phase 4
-        seller_status = None
-    else:
-        seller_status = await session.scalar(
-            select(SellerProfile.status).where(SellerProfile.user_id == user.id)
-        )
+    from app.modules.sellers.models import SellerProfile  # local import: sellers depends on identity
+
+    seller_status = await session.scalar(select(SellerProfile.status).where(SellerProfile.user_id == user.id))
     return UserOut(
         id=user.id,
         email=user.email,
