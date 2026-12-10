@@ -2,6 +2,7 @@
 
 python -m app.cli create-admin --email you@example.com --name "Your Name" [--role super_admin]
 python -m app.cli relay-outbox           # process pending domain events once
+python -m app.cli seed-demo              # demo accounts, catalogue and orders (development only)
 """
 
 import argparse
@@ -58,6 +59,7 @@ def main() -> None:
     ca.add_argument("--role", default="super_admin")
     ca.add_argument("--password", help="omit to be prompted")
     sub.add_parser("relay-outbox")
+    sub.add_parser("seed-demo")
     args = parser.parse_args()
 
     if args.cmd == "create-admin":
@@ -66,6 +68,10 @@ def main() -> None:
         asyncio.run(create_admin(args.email, args.name, args.role, password))
     elif args.cmd == "relay-outbox":
         asyncio.run(relay_outbox())
+    elif args.cmd == "seed-demo":
+        from app.demo_seed import seed_demo
+
+        asyncio.run(seed_demo())
 
 
 if __name__ == "__main__":

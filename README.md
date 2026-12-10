@@ -85,7 +85,16 @@ npm run dev             # http://localhost:3000
 
 The browser only calls `/api/*` on the site's own origin. Next.js forwards those requests to `API_INTERNAL_URL`, which keeps the auth cookies first-party.
 
-### 5. Try it out
+### 5. Demo data (optional)
+
+```bash
+cd backend && .venv/bin/python -m app.cli seed-demo
+# docker: docker compose exec backend python -m app.cli seed-demo
+```
+
+This creates an admin, two artists with stores, a pending seller application, two customers, 12 live products with generated artwork, orders in every state, reviews (one reported), message threads, the coupon `WELCOME10`, FAQs and policy pages. Every account uses the password `Demo1234`: `admin@example.com`, `noor@example.com`, `zaid@example.com`, `ayesha@example.com`, `imran@example.com`. The command refuses to run with `ENVIRONMENT=production` and does nothing if the demo admin already exists.
+
+### 6. Try it out
 
 1. Register a customer at `/register`. Verification emails show up in Mailpit at http://localhost:8025.
 2. Apply to sell at `/sell`, then approve the application as admin under `/admin/sellers`.
