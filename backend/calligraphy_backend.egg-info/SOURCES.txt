@@ -1,0 +1,6 @@
+pyproject.toml
+calligraphy_backend.egg-info/PKG-INFO
+calligraphy_backend.egg-info/SOURCES.txt
+calligraphy_backend.egg-info/dependency_links.txt
+calligraphy_backend.egg-info/requires.txt
+calligraphy_backend.egg-info/top_level.txt

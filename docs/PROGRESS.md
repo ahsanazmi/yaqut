@@ -1,0 +1,23 @@
+# Development Progress
+
+Legend: ✅ done & verified · 🟡 partial · ⏳ not started
+
+## Decisions adopted (defaults from ARCHITECTURE_PLAN §11; change any time)
+| # | Decision | Adopted |
+|---|---|---|
+| D1 | Reordered roadmap | Yes |
+| D2 | Seller payouts | Razorpay Route as target; ledger + manual/RazorpayX payout recording first |
+| D3 | Storage | S3-compatible (SeaweedFS in dev; R2/S3 in prod). KYC docs in private bucket |
+| D4 | Frontend | One Next.js app with route groups |
+| D5 | Market | India-only, INR |
+| D6 | Language | English UI; Arabic/Urdu content support (Amiri, Noto Nastaliq Urdu) |
+| D7 | Seller GSTIN | Optional at registration; flagged for CA review before launch |
+| D8 | Product moderation | Admin review required (pending_review → active) |
+
+Brand name "Qalam" is a placeholder (frontend/src/lib/site.ts).
+
+## Phases
+| Phase | Status | Notes |
+|---|---|---|
+| 1 Architecture | ✅ | docs/ARCHITECTURE_PLAN.md, git init |
+| 2 Setup | ✅ | Compose (Postgres :5433, Redis :6380, Mailpit :8025, SeaweedFS :8333), FastAPI core, Alembic, Celery, Next.js 16 + shadcn theme, CI |
