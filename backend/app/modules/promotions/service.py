@@ -37,7 +37,6 @@ def allocate(total: int, weights: list[int]) -> list[int]:
 class CouponLine:
     """What the coupon engine needs to know about one cart line."""
 
-    seller_id: uuid.UUID
     category_id: int
     line_total_paise: int
 
@@ -47,7 +46,6 @@ class CouponResult:
     coupon: Coupon
     discount_paise: int
     per_line: list[int]  # aligned with the input lines
-    seller_funded: bool
 
 
 async def find_coupon(session: AsyncSession, code: str, *, lock: bool = False) -> Coupon | None:
@@ -76,8 +74,6 @@ async def apply_coupon(
         raise CouponInvalid("This coupon has expired")
 
     def eligible(line: CouponLine) -> bool:
-        if coupon.owner_type == "seller" and line.seller_id != coupon.seller_id:
-            return False
         if coupon.category_ids and line.category_id not in coupon.category_ids:
             return False
         return True
@@ -119,5 +115,4 @@ async def apply_coupon(
         coupon=coupon,
         discount_paise=discount,
         per_line=allocate(discount, weights),
-        seller_funded=coupon.owner_type == "seller",
     )

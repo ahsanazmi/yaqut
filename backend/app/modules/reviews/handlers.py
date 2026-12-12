@@ -1,20 +1,18 @@
-"""Review and message notifications (in-app; email only where it is not noisy)."""
+"""Review and support-message notifications (in-app; email only where it is not noisy)."""
 
 import uuid
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.events.bus import on
 from app.modules.catalog.models import Product
 from app.modules.identity.models import User
-from app.modules.marketplace.service import seller_user_id, staff_with_permission
+from app.modules.identity.service import staff_with_permission
 from app.modules.messaging.models import Conversation
 from app.modules.notifications.service import deliver_email, notify
 from app.modules.platform.models import OutboxEvent
 from app.modules.reviews.models import Review
-from app.modules.sellers.models import SellerStore
 
 SITE = settings.public_site_url.rstrip("/")
 
@@ -30,15 +28,14 @@ async def review_created(session: AsyncSession, event: OutboxEvent) -> None:
     r, product = await _review(session, event)
     if r is None:
         return
-    uid = await seller_user_id(session, r.seller_id)
-    if uid:
+    for staff in await staff_with_permission(session, "reviews:moderate"):
         notify(
             session,
-            uid,
+            staff.id,
             "review.created",
             f"New {r.rating}★ review on {product.title}",
             (r.title or r.body or "")[:140],
-            "/seller/reviews",
+            "/admin/reviews",
         )
 
 
@@ -51,8 +48,8 @@ async def review_replied(session: AsyncSession, event: OutboxEvent) -> None:
         session,
         r.customer_id,
         "review.replied",
-        f"The artist replied to your review of {product.title}",
-        (r.seller_reply or "")[:140],
+        f"YAQUT replied to your review of {product.title}",
+        (r.reply or "")[:140],
         f"/p/{product.slug}#reviews",
     )
 
@@ -93,20 +90,23 @@ async def message_sent(session: AsyncSession, event: OutboxEvent) -> None:
     c = await session.get(Conversation, uuid.UUID(event.payload["conversation_id"]))
     if c is None:
         return
-    store = await session.scalar(select(SellerStore).where(SellerStore.seller_id == c.seller_id))
-    store_name = store.name if store else "the artist"
     if event.payload["sender_role"] == "customer":
-        recipient_id = await seller_user_id(session, c.seller_id)
-        title, link = f"New message: {c.subject}", f"/seller/messages?c={c.id}"
-    else:
-        recipient_id = c.customer_id
-        title, link = f"{store_name} replied: {c.subject}", f"/account/messages?c={c.id}"
-    if recipient_id is None:
+        # Staff get an in-app notice; they work from the admin inbox, so no email per message.
+        for staff in await staff_with_permission(session, "orders:manage"):
+            notify(
+                session,
+                staff.id,
+                "message.received",
+                f"Customer message: {c.subject}",
+                c.last_message_preview,
+                f"/admin/messages?c={c.id}",
+            )
         return
-    notify(session, recipient_id, "message.received", title, c.last_message_preview, link)
-    # Email only for the first unread message in a thread, not every reply.
+    title, link = f"YAQUT replied: {c.subject}", f"/account/messages?c={c.id}"
+    notify(session, c.customer_id, "message.received", title, c.last_message_preview, link)
+    # Email only for the first unread reply in a thread, not every reply.
     if event.payload.get("first_unread"):
-        user = await session.get(User, recipient_id)
+        user = await session.get(User, c.customer_id)
         if user and user.status == "active":
             await deliver_email(
                 session,
@@ -114,10 +114,7 @@ async def message_sent(session: AsyncSession, event: OutboxEvent) -> None:
                 to=user.email,
                 template="message_received",
                 subject=title,
-                title="You have a new message",
-                paragraphs=[
-                    c.last_message_preview,
-                    "Reply from your account. Please keep conversations on the platform.",
-                ],
+                title="YAQUT replied to your message",
+                paragraphs=[c.last_message_preview],
                 cta=("Read and reply", f"{SITE}{link}"),
             )

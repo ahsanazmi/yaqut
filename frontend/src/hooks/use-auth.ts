@@ -13,7 +13,6 @@ export type Me = {
   roles: string[];
   permissions: string[];
   is_staff: boolean;
-  seller_status: string | null;
   created_at: string;
 };
 

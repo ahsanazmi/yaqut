@@ -1,6 +1,7 @@
 """Public (unauthenticated) catalog: browsing, search, filters, product pages, homepage sections."""
 
 import uuid
+from datetime import datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query
@@ -11,12 +12,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import DB
 from app.core.errors import NotFound
 from app.core.pagination import Page, PageParams
-from app.core.storage import public_url
 from app.modules.catalog import service
 from app.modules.catalog.models import Category, Product, ProductCustomField, ProductVariant
-from app.modules.catalog.schemas import CategoryOut, ProductCard, ProductOut, StoreBrief
+from app.modules.catalog.schemas import CategoryOut, ProductCard, ProductOut
 from app.modules.inventory.models import Inventory
-from app.modules.sellers.models import SellerProfile, SellerStore
 
 router = APIRouter(tags=["catalog"])
 
@@ -24,23 +23,18 @@ Sort = Literal["relevance", "newest", "price_asc", "price_desc", "popular", "rat
 
 
 def _visible():
-    """Products customers may see: live, not deleted, from an approved seller."""
-    return and_(Product.status == "active", Product.deleted_at.is_(None), SellerProfile.status == "approved")
+    """Products customers may see: published and not archived."""
+    return and_(Product.status == "active", Product.deleted_at.is_(None))
 
 
 def _base():
-    return (
-        select(Product, SellerStore)
-        .join(SellerProfile, SellerProfile.id == Product.seller_id)
-        .join(SellerStore, SellerStore.seller_id == SellerProfile.id)
-        .where(_visible())
-    )
+    return select(Product).where(_visible())
 
 
 async def _cards(session: AsyncSession, rows) -> list[ProductCard]:
-    products = [p for p, _ in rows]
+    products = [r[0] for r in rows]
     inv = await service.inventory_for(session, products)
-    return [service.product_card(p, inv, store) for p, store in rows]
+    return [service.product_card(p, inv) for p in products]
 
 
 class Facets(BaseModel):
@@ -79,8 +73,6 @@ async def list_products(
             raise NotFound("Category not found")
         child_ids = (await session.scalars(select(Category.id).where(Category.parent_id == cat.id))).all()
         stmt = stmt.where(Product.category_id.in_([cat.id, *child_ids]))
-    if store:
-        stmt = stmt.where(SellerStore.slug == store)
     if script:
         stmt = stmt.where(Product.script_style.in_(script))
     if language:
@@ -155,9 +147,9 @@ async def product_detail(slug: str, session: DB):
     row = (await session.execute(_base().where(Product.slug == slug))).first()
     if row is None:
         raise NotFound("Product not found")
-    product, store = row
+    product = row[0]
     inv = await service.inventory_for(session, [product])
-    return service.product_out(product, inv, seller_view=False, store=store)
+    return service.product_out(product, inv, admin_view=False)
 
 
 @router.get("/products/{slug}/related", response_model=list[ProductCard])
@@ -174,15 +166,11 @@ async def related_products(slug: str, session: DB, limit: int = Query(8, le=24))
         )
     ).all()
     rows = list(same_cat)
-    if len(rows) < limit:  # top up with the same seller's other work
+    if len(rows) < limit:  # top up with other recent pieces
         more = (
             await session.execute(
                 _base()
-                .where(
-                    Product.seller_id == product.seller_id,
-                    Product.id != product.id,
-                    Product.id.notin_([p.id for p, _ in rows]),
-                )
+                .where(Product.id != product.id, Product.id.notin_([r[0].id for r in rows]))
                 .order_by(desc(Product.published_at))
                 .limit(limit - len(rows))
             )
@@ -191,10 +179,15 @@ async def related_products(slug: str, session: DB, limit: int = Query(8, le=24))
     return await _cards(session, rows)
 
 
-class ArtistCard(StoreBrief):
-    tagline: str | None
-    banner_url: str | None
-    product_count: int
+class HomeReview(BaseModel):
+    id: uuid.UUID
+    rating: int
+    title: str | None
+    body: str
+    author: str
+    product_title: str
+    product_slug: str
+    created_at: datetime
 
 
 class HomeOut(BaseModel):
@@ -204,7 +197,45 @@ class HomeOut(BaseModel):
     trending: list[ProductCard]
     top_rated: list[ProductCard]
     categories: list[CategoryOut]
-    featured_artists: list[ArtistCard]
+    reviews: list[HomeReview] = []
+
+
+async def _home_reviews(session: AsyncSession) -> list[HomeReview]:
+    """Recent published 4-5 star reviews with text, from verified purchases only (never seeded)."""
+    from app.modules.identity.models import User
+    from app.modules.reviews.models import Review
+    from app.modules.reviews.router import _first_name
+
+    rows = (
+        await session.execute(
+            select(Review, User.full_name, Product.title, Product.slug)
+            .join(User, User.id == Review.customer_id)
+            .join(Product, Product.id == Review.product_id)
+            .where(
+                Review.status == "published",
+                Review.verified_purchase.is_(True),
+                Review.rating >= 4,
+                func.length(Review.body) >= 20,
+                Product.status == "active",
+                Product.deleted_at.is_(None),
+            )
+            .order_by(desc(Review.created_at))
+            .limit(6)
+        )
+    ).all()
+    return [
+        HomeReview(
+            id=r.id,
+            rating=r.rating,
+            title=r.title,
+            body=r.body,
+            author=_first_name(name),
+            product_title=title,
+            product_slug=slug,
+            created_at=r.created_at,
+        )
+        for r, name, title, slug in rows
+    ]
 
 
 async def _section(session: AsyncSession, *order, where=None, limit: int = 10) -> list[ProductCard]:
@@ -213,40 +244,6 @@ async def _section(session: AsyncSession, *order, where=None, limit: int = 10) -
         stmt = stmt.where(where)
     rows = (await session.execute(stmt.order_by(*order, Product.id).limit(limit))).all()
     return await _cards(session, rows)
-
-
-async def featured_artists(session: AsyncSession, limit: int = 8) -> list[ArtistCard]:
-    counts = (
-        select(Product.seller_id, func.count().label("n"), func.sum(Product.sales_count).label("sales"))
-        .where(Product.status == "active", Product.deleted_at.is_(None))
-        .group_by(Product.seller_id)
-        .subquery()
-    )
-    rows = (
-        await session.execute(
-            select(SellerStore, counts.c.n)
-            .join(SellerProfile, SellerProfile.id == SellerStore.seller_id)
-            .join(counts, counts.c.seller_id == SellerProfile.id)
-            .where(SellerProfile.status == "approved")
-            .order_by(desc(counts.c.sales), desc(SellerStore.rating_avg), desc(counts.c.n))
-            .limit(limit)
-        )
-    ).all()
-    return [
-        ArtistCard(
-            id=s.id,
-            slug=s.slug,
-            name=s.name,
-            city=s.city,
-            logo_url=public_url(s.logo_key),
-            rating_avg=float(s.rating_avg or 0),
-            rating_count=s.rating_count,
-            tagline=s.tagline,
-            banner_url=public_url(s.banner_key),
-            product_count=n,
-        )
-        for s, n in rows
-    ]
 
 
 @router.get("/home", response_model=HomeOut)
@@ -268,13 +265,8 @@ async def home(session: DB):
             limit=10,
         ),
         categories=await list_categories(session),
-        featured_artists=await featured_artists(session),
+        reviews=await _home_reviews(session),
     )
-
-
-@router.get("/artists", response_model=list[ArtistCard])
-async def artists(session: DB, limit: int = Query(24, le=100)):
-    return await featured_artists(session, limit)
 
 
 @router.post("/products/{slug}/view", status_code=204)

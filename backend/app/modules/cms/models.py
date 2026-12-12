@@ -44,3 +44,22 @@ class Faq(UUIDPk, Timestamps, Base):
     answer: Mapped[str] = mapped_column(Text)  # plain text with line breaks
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
     is_published: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+NEWSLETTER_STATUSES = ("pending", "confirmed", "unsubscribed")
+
+
+class NewsletterSubscriber(UUIDPk, Timestamps, Base):
+    """Double opt-in: an address receives nothing until its owner confirms it."""
+
+    __tablename__ = "newsletter_subscribers"
+    __table_args__ = (CheckConstraint(check_in("status", NEWSLETTER_STATUSES), name="status"),)
+
+    email: Mapped[str] = mapped_column(CITEXT, unique=True)
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    confirm_token_hash: Mapped[str | None] = mapped_column(String(64), unique=True)
+    confirm_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    unsubscribed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    consent_ip: Mapped[str | None] = mapped_column(String(64))
+    source: Mapped[str] = mapped_column(String(32), default="website")

@@ -1,6 +1,8 @@
-# Calligraphy Marketplace
+# YAQUT
 
-A multi-vendor marketplace for calligraphy and Islamic art. There are three modules (customer storefront, seller centre and admin console), and all of them run on one FastAPI backend and one PostgreSQL database.
+The online shop of YAQUT, a calligraphy and Islamic home-décor brand based in Aligarh. YAQUT owns its stock and sells its own products directly to customers. This is **not** a marketplace: there are no sellers, artist accounts, commissions or payouts. Suppliers are business contacts managed by the owner, not users of the system.
+
+There are two modules, the customer storefront and the admin console. Both run on one FastAPI backend and one PostgreSQL database. Admin users are the owner and, optionally, staff with restricted roles (support, catalogue, finance).
 
 | Area | Stack |
 |---|---|
@@ -11,7 +13,8 @@ A multi-vendor marketplace for calligraphy and Islamic art. There are three modu
 
 More documentation:
 
-- [docs/ARCHITECTURE_PLAN.md](docs/ARCHITECTURE_PLAN.md) covers the design, schema and decisions.
+- [docs/YAQUT_PHASE0_PLAN.md](docs/YAQUT_PHASE0_PLAN.md) is the approved plan for the single-owner platform, phase by phase.
+- [docs/ARCHITECTURE_PLAN.md](docs/ARCHITECTURE_PLAN.md) is the original (marketplace) design. Parts of it are superseded by the YAQUT plan.
 - [docs/PROGRESS.md](docs/PROGRESS.md) records what is built, what is verified and what is not yet verified.
 - API reference (OpenAPI): `http://localhost:8000/api/v1/docs` while the API is running.
 
@@ -19,9 +22,9 @@ More documentation:
 
 ```
 backend/            FastAPI app (app/modules/<domain>/{models,router,service,handlers}.py)
-  alembic/          migrations 0001…0009 (the only way the schema changes)
+  alembic/          migrations 0001…0011 (the only way the schema changes)
   tests/            pytest suite against a real PostgreSQL test database
-frontend/           Next.js app (src/app/(storefront), src/app/seller, src/app/admin)
+frontend/           Next.js app (src/app/(storefront), src/app/admin)
 infra/              init SQL for Postgres, SeaweedFS S3 config
 docker-compose.yml  postgres, redis, mailpit, seaweedfs (+ backend/worker under the "app" profile)
 Makefile            common commands
@@ -92,15 +95,18 @@ cd backend && .venv/bin/python -m app.cli seed-demo
 # docker: docker compose exec backend python -m app.cli seed-demo
 ```
 
-This creates an admin, two artists with stores, a pending seller application, two customers, 12 live products with generated artwork, orders in every state, reviews (one reported), message threads, the coupon `WELCOME10`, FAQs and policy pages. Every account uses the password `Demo1234`: `admin@example.com`, `noor@example.com`, `zaid@example.com`, `ayesha@example.com`, `imran@example.com`. The command refuses to run with `ENVIRONMENT=production` and does nothing if the demo admin already exists.
+This creates an owner account, two staff accounts, two customers, demo products with generated artwork (SKUs `DEMO-NN`, each marked "Demo product"), cash-on-delivery orders in several states, a support thread, the coupon `WELCOME10`, FAQs and **placeholder** policy pages. It creates **no reviews**: reviews only ever come from real customers. Every account uses the password `Demo1234`: `admin@example.com` (owner), `support@example.com`, `catalogue@example.com`, `ayesha@example.com`, `imran@example.com`. The command refuses to run with `ENVIRONMENT=production` and does nothing if the demo owner already exists.
+
+The policy pages contain `[bracketed]` placeholders. The owner must fill in the real business details before launch; the system never invents an address, phone number or registration number.
 
 ### 6. Try it out
 
 1. Register a customer at `/register`. Verification emails show up in Mailpit at http://localhost:8025.
-2. Apply to sell at `/sell`, then approve the application as admin under `/admin/sellers`.
-3. As the seller, create a product in `/seller/products` and submit it. As admin, approve it under `/admin/products`.
-4. Buy it from the storefront. Use COD, or Razorpay test mode once its keys are set.
-5. Fulfil the order in `/seller/orders`. After delivery, the customer can review the piece from `/account/reviews`.
+2. As the owner, create a product in `/admin/products/new` with its opening stock, then publish it.
+3. Buy it from the storefront. Use COD, or Razorpay test mode once its keys are set.
+4. Work the order from `/admin/orders`: start processing, pack, record dispatch with the courier's tracking number, then mark it delivered.
+5. After delivery, the customer can review the piece from `/account/reviews` and request a return within the return window. Reply to reviews and handle returns from `/admin/reviews` and `/admin/returns`.
+6. Adjust stock with a reason, and see every movement, under `/admin/inventory`.
 
 ## Commands
 
@@ -125,14 +131,13 @@ All backend settings come from environment variables; `.env.example` lists them 
 |---|---|
 | `ENVIRONMENT` | Set to `production` in production. The API then **refuses to start** with dev `JWT_SECRET` or `DATA_ENCRYPTION_KEY` values, or with `COOKIE_SECURE=false`. |
 | `JWT_SECRET` | `python -c "import secrets;print(secrets.token_urlsafe(48))"` |
-| `DATA_ENCRYPTION_KEY` | Fernet key that encrypts PAN numbers, payout accounts and marketplace credentials. Generate it with `python -c "from cryptography.fernet import Fernet;print(Fernet.generate_key().decode())"`. **Back it up.** Losing it makes that data unreadable. |
+| `DATA_ENCRYPTION_KEY` | Fernet key that encrypts one-time tokens in queued events (and, later, stored provider credentials). Generate it with `python -c "from cryptography.fernet import Fernet;print(Fernet.generate_key().decode())"`. **Back it up.** Losing it makes that data unreadable. |
 | `DATABASE_URL`, `REDIS_URL` | Connection URLs. The database URL must use `postgresql+asyncpg://`. |
 | `PUBLIC_SITE_URL`, `CORS_ORIGINS`, `COOKIE_DOMAIN` | the public origin(s) |
-| `S3_*` | Any S3-compatible store (AWS S3, Cloudflare R2, MinIO). The public bucket holds product, store and review images; the private bucket holds KYC documents, served only through short-lived presigned URLs. The buckets are created at startup if they are missing. |
+| `S3_*` | Any S3-compatible store (AWS S3, Cloudflare R2, MinIO). The public bucket holds product, category and review images; the private bucket is reserved for documents such as supplier invoices and is served only through short-lived presigned URLs. Cloudflare R2 is the planned production store. The buckets are created at startup if they are missing. |
 | `EMAIL_BACKEND` | `smtp` (with `SMTP_*`), `resend` (with `RESEND_API_KEY`) or `console` |
 | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | Razorpay keys. Online payments stay off until these are set. |
 | `COD_ENABLED` | cash on delivery |
-| `MARKETPLACE_LIVE_PUBLISHING` | Keep this `false`. Only the sandbox adapter exists today (see below). |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | optional Google login |
 
 Frontend (`frontend/.env.local`):
@@ -143,7 +148,7 @@ Frontend (`frontend/.env.local`):
 | `NEXT_PUBLIC_SITE_URL` | canonical URL (metadata, sitemap) |
 | `NEXT_PUBLIC_RAZORPAY_KEY_ID` | Public key ID only. Secrets never go in the frontend. |
 
-Operational settings that admins change at runtime (commission default, return window, tax rates and so on) live in `/admin/settings`, not in env vars.
+Operational settings that admins change at runtime (shipping rates, COD limit, return window, GSTIN, homepage text and so on) live in `/admin/settings`, not in env vars.
 
 ## Deployment
 
@@ -174,16 +179,12 @@ The app has five long-running processes:
 
 | Task | Interval | What it does |
 |---|---|---|
-| outbox relay | 10 s | delivers domain events (emails, notifications, marketplace stock pushes) |
+| outbox relay | 10 s | delivers domain events (emails, in-app notifications) |
 | expire unpaid orders | 60 s | releases stock held by abandoned online checkouts |
 | expire reservations | 120 s | releases stale inventory reservations |
-| marketplace.run_jobs | 15 s | runs queued marketplace sync jobs |
 | retry refunds | 10 min | retries failed Razorpay refunds |
-| marketplace.schedule_imports | 5 min | queues order imports for connected marketplace accounts |
-| auto-cancel unaccepted | 15 min | cancels parcels sellers have not accepted within 72 h |
-| release matured funds | 1 h | moves seller earnings from pending to available after the return window |
 
-If beat stops, payments still work, but stock stays reserved longer than it should, events queue up in the outbox, and seller funds are not released. **Monitor it.**
+If beat stops, payments still work, but stock stays reserved longer than it should, and emails and notifications queue up in the outbox. **Monitor it.**
 
 ### Backups
 
@@ -198,16 +199,18 @@ If beat stops, payments still work, but stock stays reserved longer than it shou
 | Razorpay | Order creation, checkout signature verification, server-side capture and amount check, refunds and webhooks are implemented. They are tested against an in-process fake of the REST API with real HMAC signatures, but **not yet against Razorpay test mode**. Card data never touches this system. |
 | Email | SMTP verified locally with Mailpit. Resend is implemented but untested without a key. |
 | S3 storage | Verified with SeaweedFS. |
-| Marketplaces | **Sandbox adapter only.** Amazon.in, Flipkart, Etsy, Meesho, Shopify and eBay are listed with their access requirements but stay disabled: each needs an adapter written against its official API after you get approved access. Nothing is published to a real marketplace. |
-| Couriers | Manual: sellers enter the carrier and tracking number. Aggregator APIs are not integrated. |
-| Payouts | Recorded manually: an admin makes the bank transfer and enters the UTR. |
+| Couriers | Manual: staff book the parcel with the courier and enter the carrier and tracking number. Shiprocket is planned behind the existing provider interface and is **not integrated**; the system never claims a PIN code is serviceable or invents tracking events. |
+| COD refunds | Paid outside the system (bank/UPI) and recorded by an admin with the transfer reference. |
+| Newsletter | Double opt-in sign-up, confirmation and one-click unsubscribe work. There is no campaign sending yet. |
 | Google login | Code is present but untested without credentials. |
 
 [docs/PROGRESS.md](docs/PROGRESS.md) keeps the full list of items not yet verified.
 
 ## Security notes
 
-- Roles and permissions are enforced on the server for every endpoint. Customers cannot reach seller or admin routes. Sellers only see their own products, orders and ledger (other sellers' resources return 404). Admin actions need specific permissions and are written to the audit log.
-- Inventory is reserved with atomic conditional updates, which prevents overselling across checkout and imported marketplace orders.
-- Uploaded images are decoded and re-encoded with metadata stripped. KYC files are private.
-- Chat messages mask email addresses and phone numbers. Reviews and messages are rate-limited and strip HTML.
+- Roles and permissions are enforced on the server for every endpoint. Customers cannot reach admin routes. Staff roles are limited to their area (support: orders, returns, messages and reviews; catalogue: products, categories, stock and reviews; finance: sales figures, reports and refunds). Settings, coupons and staff management need the owner or admin role. Payment keys live only in server environment variables and are never shown in the admin. Admin actions are written to the audit log.
+- Inventory is reserved with atomic conditional updates, which prevents overselling. Every stock change is written to an append-only ledger with a reason and the person who made it. Returned items go back into sellable stock only when staff explicitly choose to restock them.
+- Money is stored as integer paise; no floating-point values are used for amounts.
+- Orders are marked paid only after the backend verifies Razorpay's signature or a signed webhook, never on the browser's word.
+- Uploaded images are decoded and re-encoded with metadata stripped.
+- Reviews require a delivered order and are never seeded or generated. Reviews and support messages are rate-limited and strip HTML.

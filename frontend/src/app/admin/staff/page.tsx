@@ -73,7 +73,7 @@ export default function AdminStaffPage() {
     <>
       <PageHeader
         title="Staff & roles"
-        description="Who can operate the marketplace, and what each person can do."
+        description="Who can work in the YAQUT admin, and what each person can do."
         actions={<Button onClick={() => { invite.reset(); setPicked([]); setMode({ kind: "invite" }); }}><UserPlus /> Invite staff</Button>}
       />
       {staff.isLoading ? <LoadingRows /> : staff.error ? <ErrorState error={staff.error} retry={() => staff.refetch()} /> : !staff.data?.length ? (

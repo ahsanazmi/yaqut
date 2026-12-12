@@ -1,7 +1,8 @@
-"""Dashboard figures and exportable reports (JSON, CSV, XLSX) for admins and sellers.
+"""Dashboard figures and exportable reports (JSON, CSV, XLSX).
 
-Sales figures count orders that were placed (paid online, or COD confirmed) and not fully
-cancelled; amounts are net of refunds unless a column says otherwise.
+Sales figures count orders that were confirmed (paid online, or COD accepted). "Gross" is what
+customers were charged; "net" subtracts refunds. None of these figures is profit: stock,
+packaging, shipping and gateway costs are not deducted here.
 """
 
 import csv
@@ -17,19 +18,16 @@ from sqlalchemy import func, select
 
 from app.api.deps import DB, StaffUser, require_permission
 from app.core.errors import Forbidden, NotFound, ValidationFailed
-from app.modules.catalog.models import Category, Product
+from app.modules.catalog.models import Category, Product, ProductVariant
 from app.modules.identity.models import Role, User
-from app.modules.ledger.models import Payout, SellerWallet
-from app.modules.orders.models import Order, OrderItem, ReturnRequest, SellerOrder
+from app.modules.inventory.models import Inventory
+from app.modules.orders.models import IN_TRANSIT_STATUSES, Order, OrderItem, ReturnRequest
 from app.modules.payments.models import Refund
-from app.modules.sellers.models import SellerProfile, SellerStore
-from app.modules.sellers.router import ActiveSeller
 
 router = APIRouter(prefix="/admin", tags=["admin: reports"])
-seller_router = APIRouter(prefix="/seller/reports", tags=["seller-orders"])
 ReportsExport = Annotated[User, Depends(require_permission("reports:export"))]
 
-LIVE_SO = SellerOrder.status.notin_(("pending_payment", "cancelled", "rejected"))
+CONFIRMED = Order.placed_at.is_not(None)
 Fmt = Literal["json", "csv", "xlsx"]
 
 
@@ -98,174 +96,137 @@ def render(name: str, columns: Sequence[tuple[str, str]], rows: list[dict], fmt:
     )
 
 
-# ---------------------------------------------------------------- report builders (optionally seller-scoped)
+# ---------------------------------------------------------------- report builders
 
 
-async def sales_by_day(session, start, end, seller_id=None):
-    day = func.date_trunc("day", SellerOrder.created_at).label("day")
+async def sales_by_day(session, start, end):
+    day = func.date_trunc("day", Order.placed_at).label("day")
     stmt = (
         select(
             day,
-            func.count(func.distinct(SellerOrder.order_id)),
-            func.sum(SellerOrder.subtotal_paise),
-            func.sum(SellerOrder.discount_paise),
-            func.sum(SellerOrder.shipping_paise),
-            func.sum(SellerOrder.refunded_paise),
-            func.sum(SellerOrder.total_paise - SellerOrder.refunded_paise),
-            func.sum(SellerOrder.commission_paise),
-            func.sum(SellerOrder.seller_net_paise),
+            func.count(),
+            func.sum(Order.subtotal_paise),
+            func.sum(Order.discount_paise),
+            func.sum(Order.shipping_paise),
+            func.sum(Order.total_paise),
+            func.sum(Order.refunded_paise),
+            func.sum(Order.tax_paise),
         )
-        .where(LIVE_SO, SellerOrder.created_at >= start, SellerOrder.created_at < end)
+        .where(CONFIRMED, Order.placed_at >= start, Order.placed_at < end)
         .group_by(day)
         .order_by(day)
     )
-    if seller_id:
-        stmt = stmt.where(SellerOrder.seller_id == seller_id)
     rows = [
         {
             "date": d.date().isoformat(),
             "orders": n,
-            "items_paise": int(sub or 0),
+            "subtotal_paise": int(sub or 0),
             "discount_paise": int(disc or 0),
             "shipping_paise": int(ship or 0),
-            "refunded_paise": int(ref or 0),
-            "net_sales_paise": int(net or 0),
-            "commission_paise": int(comm or 0),
-            "seller_net_paise": int(sn or 0),
+            "gross_paise": int(gross or 0),
+            "refunds_paise": int(ref or 0),
+            "net_paise": int(gross or 0) - int(ref or 0),
+            "gst_included_paise": int(tax or 0),
         }
-        for d, n, sub, disc, ship, ref, net, comm, sn in (await session.execute(stmt)).all()
+        for d, n, sub, disc, ship, gross, ref, tax in (await session.execute(stmt)).all()
     ]
     cols = [
         ("date", "Date"),
         ("orders", "Orders"),
-        ("items_paise", "Item sales"),
+        ("subtotal_paise", "Item value"),
         ("discount_paise", "Discounts"),
-        ("shipping_paise", "Shipping"),
-        ("refunded_paise", "Refunds"),
-        ("net_sales_paise", "Net sales"),
+        ("shipping_paise", "Shipping charged"),
+        ("gross_paise", "Gross sales"),
+        ("refunds_paise", "Refunds"),
+        ("net_paise", "Net sales"),
+        ("gst_included_paise", "GST included"),
     ]
-    cols += (
-        [("seller_net_paise", "Your earnings")]
-        if seller_id
-        else [("commission_paise", "Commission"), ("seller_net_paise", "Seller payable")]
-    )
     return cols, rows
 
 
-async def sales_by_seller(session, start, end):
+async def sales_by_product(session, start, end):
+    net = OrderItem.line_total_paise - OrderItem.discount_paise
     stmt = (
         select(
-            SellerStore.name,
-            SellerProfile.legal_name,
-            SellerProfile.gstin,
-            func.count(),
-            func.sum(SellerOrder.total_paise - SellerOrder.refunded_paise),
-            func.sum(SellerOrder.commission_paise),
-            func.sum(SellerOrder.tcs_paise),
-            func.sum(SellerOrder.tds_paise),
-            func.sum(SellerOrder.seller_net_paise),
+            OrderItem.sku,
+            OrderItem.product_title,
+            func.sum(OrderItem.quantity),
+            func.sum(net),
+            func.sum(OrderItem.quantity).filter(OrderItem.status.in_(("refunded",))),
         )
-        .join(SellerProfile, SellerProfile.id == SellerOrder.seller_id)
-        .join(SellerStore, SellerStore.seller_id == SellerProfile.id)
-        .where(LIVE_SO, SellerOrder.created_at >= start, SellerOrder.created_at < end)
-        .group_by(SellerStore.name, SellerProfile.legal_name, SellerProfile.gstin)
-        .order_by(func.sum(SellerOrder.total_paise).desc())
+        .join(Order, Order.id == OrderItem.order_id)
+        .where(CONFIRMED, Order.placed_at >= start, Order.placed_at < end, OrderItem.status != "cancelled")
+        .group_by(OrderItem.sku, OrderItem.product_title)
+        .order_by(func.sum(net).desc())
     )
     rows = [
         {
-            "store": s,
-            "legal_name": ln,
-            "gstin": g or "",
-            "orders": n,
-            "net_sales_paise": int(net or 0),
-            "commission_paise": int(c or 0),
-            "tcs_paise": int(tcs or 0),
-            "tds_paise": int(tds or 0),
-            "seller_net_paise": int(sn or 0),
+            "sku": sku,
+            "product": t,
+            "units": int(u or 0),
+            "sales_paise": int(v or 0),
+            "units_returned": int(r or 0),
         }
-        for s, ln, g, n, net, c, tcs, tds, sn in (await session.execute(stmt)).all()
+        for sku, t, u, v, r in (await session.execute(stmt)).all()
     ]
     cols = [
-        ("store", "Store"),
-        ("legal_name", "Legal name"),
-        ("gstin", "GSTIN"),
-        ("orders", "Orders"),
-        ("net_sales_paise", "Net sales"),
-        ("commission_paise", "Commission"),
-        ("tcs_paise", "TCS"),
-        ("tds_paise", "TDS"),
-        ("seller_net_paise", "Seller payable"),
+        ("sku", "SKU"),
+        ("product", "Product"),
+        ("units", "Units sold"),
+        ("sales_paise", "Sales (after discounts)"),
+        ("units_returned", "Units refunded"),
     ]
     return cols, rows
 
 
-async def sales_by_category(session, start, end, seller_id=None):
+async def sales_by_category(session, start, end):
     stmt = (
         select(
             Category.name,
             func.sum(OrderItem.quantity),
             func.sum(OrderItem.line_total_paise - OrderItem.discount_paise),
-            func.sum(OrderItem.commission_paise),
         )
-        .join(SellerOrder, SellerOrder.id == OrderItem.seller_order_id)
+        .join(Order, Order.id == OrderItem.order_id)
         .join(Product, Product.id == OrderItem.product_id)
         .join(Category, Category.id == Product.category_id)
-        .where(
-            LIVE_SO,
-            OrderItem.status != "cancelled",
-            SellerOrder.created_at >= start,
-            SellerOrder.created_at < end,
-        )
+        .where(CONFIRMED, Order.placed_at >= start, Order.placed_at < end, OrderItem.status != "cancelled")
         .group_by(Category.name)
         .order_by(func.sum(OrderItem.line_total_paise).desc())
     )
-    if seller_id:
-        stmt = stmt.where(SellerOrder.seller_id == seller_id)
     rows = [
-        {"category": c, "units": int(u or 0), "sales_paise": int(s or 0), "commission_paise": int(m or 0)}
-        for c, u, s, m in (await session.execute(stmt)).all()
+        {"category": c, "units": int(u or 0), "sales_paise": int(s or 0)}
+        for c, u, s in (await session.execute(stmt)).all()
     ]
-    cols = [("category", "Category"), ("units", "Units"), ("sales_paise", "Sales")]
-    if not seller_id:
-        cols.append(("commission_paise", "Commission"))
-    return cols, rows
+    return [("category", "Category"), ("units", "Units"), ("sales_paise", "Sales (after discounts)")], rows
 
 
-async def order_lines(session, start, end, seller_id=None):
+async def order_lines(session, start, end):
     stmt = (
-        select(OrderItem, SellerOrder, Order)
-        .join(SellerOrder, SellerOrder.id == OrderItem.seller_order_id)
+        select(OrderItem, Order)
         .join(Order, Order.id == OrderItem.order_id)
-        .where(
-            SellerOrder.status != "pending_payment",
-            SellerOrder.created_at >= start,
-            SellerOrder.created_at < end,
-        )
-        .order_by(SellerOrder.created_at, SellerOrder.sub_order_number)
+        .where(CONFIRMED, Order.placed_at >= start, Order.placed_at < end)
+        .order_by(Order.placed_at, Order.order_number)
         .limit(50_000)
     )
-    if seller_id:
-        stmt = stmt.where(SellerOrder.seller_id == seller_id)
     rows = []
-    for item, so, order in (await session.execute(stmt)).all():
+    for item, order in (await session.execute(stmt)).all():
         addr = order.shipping_address or {}
         rows.append(
             {
-                "date": so.created_at,
+                "date": order.placed_at,
                 "order_number": order.order_number,
-                "sub_order_number": so.sub_order_number,
-                "store": so.store_name,
-                "status": so.status,
+                "status": order.status,
                 "payment_method": order.payment_method,
                 "sku": item.sku,
                 "product": item.product_title,
+                "variant": item.variant_title,
                 "hsn": item.hsn_code or "",
                 "quantity": item.quantity,
                 "unit_price_paise": item.unit_price_paise,
                 "discount_paise": item.discount_paise,
                 "tax_paise": item.tax_paise,
                 "line_net_paise": item.line_total_paise - item.discount_paise,
-                "commission_paise": item.commission_paise,
+                "item_status": item.status,
                 "ship_city": addr.get("city"),
                 "ship_state": addr.get("state"),
                 "ship_pin": addr.get("postal_code"),
@@ -274,25 +235,22 @@ async def order_lines(session, start, end, seller_id=None):
     cols = [
         ("date", "Date"),
         ("order_number", "Order"),
-        ("sub_order_number", "Sub-order"),
-        ("store", "Store"),
-        ("status", "Status"),
+        ("status", "Order status"),
         ("payment_method", "Payment"),
         ("sku", "SKU"),
         ("product", "Product"),
+        ("variant", "Variant"),
         ("hsn", "HSN"),
         ("quantity", "Qty"),
         ("unit_price_paise", "Unit price"),
         ("discount_paise", "Discount"),
         ("tax_paise", "GST included"),
         ("line_net_paise", "Line total"),
-        ("commission_paise", "Commission"),
+        ("item_status", "Item status"),
         ("ship_city", "City"),
         ("ship_state", "State"),
         ("ship_pin", "PIN"),
     ]
-    if seller_id:
-        cols = [c for c in cols if c[0] != "store"]
     return cols, rows
 
 
@@ -327,47 +285,52 @@ async def refunds_report(session, start, end):
     return cols, rows
 
 
-async def seller_balances(session, start, end):
+async def stock_on_hand(session, start, end):
+    """Current stock (the date range is ignored)."""
     stmt = (
-        select(SellerWallet, SellerStore.name, SellerProfile.legal_name)
-        .join(SellerProfile, SellerProfile.id == SellerWallet.seller_id)
-        .join(SellerStore, SellerStore.seller_id == SellerProfile.id)
-        .order_by(SellerStore.name)
+        select(ProductVariant, Product.title, Product.status, Inventory)
+        .join(Product, Product.id == ProductVariant.product_id)
+        .join(Inventory, Inventory.variant_id == ProductVariant.id)
+        .where(Product.deleted_at.is_(None), ProductVariant.is_active.is_(True))
+        .order_by(Product.title, ProductVariant.position)
     )
     rows = [
         {
-            "store": s,
-            "legal_name": ln,
-            "pending_paise": w.pending_paise,
-            "available_paise": w.available_paise,
-            "lifetime_earned_paise": w.lifetime_earned_paise,
-            "lifetime_paid_paise": w.lifetime_paid_paise,
+            "sku": v.sku,
+            "product": title,
+            "variant": v.title,
+            "product_status": st,
+            "tracking": inv.tracking_mode,
+            "on_hand": inv.on_hand,
+            "reserved": inv.reserved,
+            "available": inv.on_hand - inv.reserved,
+            "reorder_at": inv.low_stock_threshold,
+            "price_paise": v.price_paise,
         }
-        for w, s, ln in (await session.execute(stmt)).all()
+        for v, title, st, inv in (await session.execute(stmt)).all()
     ]
     cols = [
-        ("store", "Store"),
-        ("legal_name", "Legal name"),
-        ("pending_paise", "Pending"),
-        ("available_paise", "Available"),
-        ("lifetime_earned_paise", "Lifetime credited"),
-        ("lifetime_paid_paise", "Paid out"),
+        ("sku", "SKU"),
+        ("product", "Product"),
+        ("variant", "Variant"),
+        ("product_status", "Status"),
+        ("tracking", "Tracking"),
+        ("on_hand", "On hand"),
+        ("reserved", "Reserved"),
+        ("available", "Available"),
+        ("reorder_at", "Reorder at"),
+        ("price_paise", "Retail price"),
     ]
     return cols, rows
 
 
 ADMIN_REPORTS = {
     "sales-by-day": sales_by_day,
-    "sales-by-seller": sales_by_seller,
+    "sales-by-product": sales_by_product,
     "sales-by-category": sales_by_category,
     "order-lines": order_lines,
     "refunds": refunds_report,
-    "seller-balances": seller_balances,
-}
-SELLER_REPORTS = {
-    "sales-by-day": sales_by_day,
-    "sales-by-category": sales_by_category,
-    "order-lines": order_lines,
+    "stock-on-hand": stock_on_hand,
 }
 
 
@@ -388,44 +351,32 @@ async def admin_report(
     return render(name, cols, rows, format)
 
 
-@seller_router.get("/{name}", summary="Run or download one of my reports")
-async def seller_report(
-    name: str,
-    seller: ActiveSeller,
-    session: DB,
-    date_from: date | None = None,
-    date_to: date | None = None,
-    format: Fmt = "json",  # noqa: A002
-):
-    builder = SELLER_REPORTS.get(name)
-    if builder is None:
-        raise NotFound("Unknown report")
-    start, end = _range(date_from, date_to)
-    cols, rows = await builder(session, start, end, seller.id)
-    return render(name, cols, rows, format)
-
-
 # ---------------------------------------------------------------- dashboard
 
 
-@router.get("/dashboard", summary="Marketplace overview")
+@router.get("/dashboard", summary="Business overview")
 async def dashboard(user: StaffUser, session: DB):
     if not (user.has_role("super_admin") or {"finance:read", "orders:read"} & user.permission_codes):
         raise Forbidden("Missing permission: finance:read or orders:read")
     now = datetime.now(UTC)
     start = now - timedelta(days=30)
-    placed = (Order.placed_at.is_not(None), Order.status != "cancelled")
-    gmv, orders = (
+    gross, refunded, orders = (
         await session.execute(
-            select(func.coalesce(func.sum(Order.total_paise - Order.refunded_paise), 0), func.count()).where(
-                *placed, Order.placed_at >= start
-            )
+            select(
+                func.coalesce(func.sum(Order.total_paise), 0),
+                func.coalesce(func.sum(Order.refunded_paise), 0),
+                func.count(),
+            ).where(CONFIRMED, Order.placed_at >= start)
         )
     ).one()
-    commission = await session.scalar(
-        select(func.coalesce(func.sum(SellerOrder.commission_paise), 0)).where(
-            LIVE_SO, SellerOrder.created_at >= start
-        )
+    status_counts = dict(
+        (
+            await session.execute(
+                select(Order.status, func.count())
+                .where(CONFIRMED, Order.placed_at >= start)
+                .group_by(Order.status)
+            )
+        ).all()
     )
     new_customers = await session.scalar(
         select(func.count()).where(User.created_at >= start, ~User.roles.any(Role.is_staff.is_(True)))
@@ -434,48 +385,84 @@ async def dashboard(user: StaffUser, session: DB):
     daily = (
         await session.execute(
             select(day, func.sum(Order.total_paise - Order.refunded_paise))
-            .where(*placed, Order.placed_at >= start)
+            .where(CONFIRMED, Order.placed_at >= start)
             .group_by(day)
             .order_by(day)
         )
     ).all()
-    top = (
+    best = (
         await session.execute(
-            select(
-                SellerOrder.store_name,
-                func.sum(SellerOrder.total_paise - SellerOrder.refunded_paise).label("s"),
-            )
-            .where(LIVE_SO, SellerOrder.created_at >= start)
-            .group_by(SellerOrder.store_name)
-            .order_by(func.sum(SellerOrder.total_paise).desc())
+            select(OrderItem.product_title, func.sum(OrderItem.quantity).label("u"))
+            .join(Order, Order.id == OrderItem.order_id)
+            .where(CONFIRMED, Order.placed_at >= start, OrderItem.status != "cancelled")
+            .group_by(OrderItem.product_title)
+            .order_by(func.sum(OrderItem.quantity).desc())
             .limit(5)
         )
     ).all()
-    from app.modules.catalog.models import Product as P
-
+    tracked = (
+        select(func.count())
+        .select_from(Inventory)
+        .join(ProductVariant, ProductVariant.id == Inventory.variant_id)
+        .join(Product, Product.id == ProductVariant.product_id)
+        .where(
+            Inventory.tracking_mode == "tracked",
+            ProductVariant.is_active.is_(True),
+            Product.status == "active",
+            Product.deleted_at.is_(None),
+        )
+    )
+    available = Inventory.on_hand - Inventory.reserved
+    out_of_stock = await session.scalar(tracked.where(available <= 0))
+    low_stock = await session.scalar(tracked.where(available > 0, available <= Inventory.low_stock_threshold))
+    retail_value = await session.scalar(
+        select(func.coalesce(func.sum(Inventory.on_hand * ProductVariant.price_paise), 0))
+        .join(ProductVariant, ProductVariant.id == Inventory.variant_id)
+        .join(Product, Product.id == ProductVariant.product_id)
+        .where(Inventory.tracking_mode == "tracked", Product.deleted_at.is_(None))
+    )
+    recent = (
+        await session.scalars(select(Order).where(CONFIRMED).order_by(Order.placed_at.desc()).limit(6))
+    ).all()
     queues = {
-        "seller_applications": await session.scalar(
-            select(func.count()).where(SellerProfile.status.in_(("submitted", "under_review")))
+        "to_process": await session.scalar(
+            select(func.count()).where(Order.status.in_(("confirmed", "processing")))
         ),
-        "products_to_review": await session.scalar(select(func.count()).where(P.status == "pending_review")),
-        "orders_awaiting_acceptance": await session.scalar(
-            select(func.count()).where(SellerOrder.status == "awaiting_acceptance")
+        "to_dispatch": await session.scalar(
+            select(func.count()).where(Order.status.in_(("packed", "ready_for_dispatch")))
         ),
+        "in_transit": await session.scalar(select(func.count()).where(Order.status.in_(IN_TRANSIT_STATUSES))),
         "open_returns": await session.scalar(
             select(func.count()).where(ReturnRequest.status.in_(("requested", "approved", "received")))
         ),
         "manual_refunds": await session.scalar(
             select(func.count()).where(Refund.status == "pending", Refund.payment_id.is_(None))
         ),
-        "payouts_processing": await session.scalar(select(func.count()).where(Payout.status == "processing")),
+        "low_stock": low_stock or 0,
+        "out_of_stock": out_of_stock or 0,
     }
+    net = int(gross) - int(refunded)
     return {
-        "gmv_30d_paise": int(gmv or 0),
+        "gross_sales_30d_paise": int(gross),
+        "refunds_30d_paise": int(refunded),
+        "net_sales_30d_paise": net,
         "orders_30d": orders or 0,
-        "aov_30d_paise": int(gmv / orders) if orders else 0,
-        "commission_30d_paise": int(commission or 0),
+        "aov_30d_paise": int(gross) // orders if orders else 0,
+        "delivered_30d": status_counts.get("delivered", 0),
+        "cancelled_30d": status_counts.get("cancelled", 0),
         "new_customers_30d": new_customers or 0,
+        "stock_retail_value_paise": int(retail_value or 0),
         "daily_sales": [{"date": d.date().isoformat(), "total_paise": int(t or 0)} for d, t in daily],
-        "top_sellers": [{"store_name": n, "sales_paise": int(s or 0)} for n, s in top],
+        "best_sellers": [{"product_title": t, "units": int(u or 0)} for t, u in best],
+        "recent_orders": [
+            {
+                "id": o.id,
+                "order_number": o.order_number,
+                "status": o.status,
+                "total_paise": o.total_paise,
+                "placed_at": o.placed_at,
+            }
+            for o in recent
+        ],
         "queues": queues,
     }

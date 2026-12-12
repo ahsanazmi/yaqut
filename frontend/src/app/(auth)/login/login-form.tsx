@@ -27,7 +27,7 @@ export function LoginForm() {
     try {
       const { user } = await api<{ user: Me }>("/auth/login", { method: "POST", body: formValues(e.currentTarget) });
       qc.setQueryData(["me"], user);
-      const fallback = user.is_staff ? "/admin" : user.roles.includes("seller") ? "/seller" : "/account";
+      const fallback = user.is_staff ? "/admin" : "/account";
       router.replace(safeNext(params.get("next"), fallback));
       router.refresh();
     } catch (err) {
@@ -47,7 +47,7 @@ export function LoginForm() {
         <TextField label="Email" name="email" type="email" autoComplete="email" required />
         <TextField label="Password" name="password" type="password" autoComplete="current-password" required />
         <div className="flex justify-end">
-          <Link href="/forgot-password" className="text-sm text-emerald underline-offset-4 hover:underline">
+          <Link href="/forgot-password" className="text-sm text-burgundy underline-offset-4 hover:underline">
             Forgot password?
           </Link>
         </div>
@@ -57,14 +57,8 @@ export function LoginForm() {
       </form>
       <p className="text-center text-sm text-muted-foreground">
         New here?{" "}
-        <Link href={`/register${params.get("next") ? `?next=${encodeURIComponent(params.get("next")!)}` : ""}`} className="text-emerald hover:underline">
+        <Link href={`/register${params.get("next") ? `?next=${encodeURIComponent(params.get("next")!)}` : ""}`} className="text-burgundy hover:underline">
           Create an account
-        </Link>
-      </p>
-      <p className="text-center text-sm text-muted-foreground">
-        Are you an artist?{" "}
-        <Link href="/sell" className="text-emerald hover:underline">
-          Sell your calligraphy
         </Link>
       </p>
     </div>

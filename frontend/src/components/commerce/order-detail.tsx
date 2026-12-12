@@ -13,20 +13,23 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Textarea } from "@/components/ui/textarea";
 import { NativeSelect } from "@/components/dashboard/ui";
 import { usePayOrder } from "@/hooks/use-orders";
-import { MessageSellerButton } from "@/components/messaging/message-seller";
+import { AskYaqutButton } from "@/components/messaging/ask-yaqut";
 import { api, ApiError } from "@/lib/api/client";
 import { fmtDateTime, money, titleCase } from "@/lib/format";
-import { RETURN_REASONS, type Order, type OrderItem, type SellerOrder } from "@/lib/types";
+import { RETURN_REASONS, type Order, type OrderItem } from "@/lib/types";
 import { fmtDate } from "@/lib/format";
 
-const STEPS = ["awaiting_acceptance", "accepted", "ready_to_ship", "shipped", "delivered"] as const;
+const STEPS = ["confirmed", "processing", "packed", "shipped", "out_for_delivery", "delivered"] as const;
 const STEP_LABEL: Record<(typeof STEPS)[number], string> = {
-  awaiting_acceptance: "Ordered",
-  accepted: "Accepted",
-  ready_to_ship: "Packed",
+  confirmed: "Confirmed",
+  processing: "Preparing",
+  packed: "Packed",
   shipped: "Shipped",
+  out_for_delivery: "Out for delivery",
   delivered: "Delivered",
 };
+// "Ready for dispatch" is shown to customers as "Packed"; a fully returned order stays on "Delivered".
+const STEP_INDEX: Record<string, number> = { ...Object.fromEntries(STEPS.map((s, i) => [s, i])), ready_for_dispatch: 2, returned: 5 };
 
 export function OrderDetail({ orderRef }: { orderRef: string }) {
   const qc = useQueryClient();
@@ -43,29 +46,29 @@ export function OrderDetail({ orderRef }: { orderRef: string }) {
     onError: (e) => toast.error(e instanceof ApiError ? e.message : "Could not cancel"),
   });
 
-  const [cancelling, setCancelling] = useState<SellerOrder | null>(null);
-  const [returning, setReturning] = useState<{ so: SellerOrder; item: OrderItem } | null>(null);
+  const [cancelling, setCancelling] = useState(false);
+  const [returning, setReturning] = useState<OrderItem | null>(null);
   const [ret, setRet] = useState({ quantity: 1, reason: "", details: "" });
-  const cancelParcel = useMutation({
-    mutationFn: (so: SellerOrder) => api<Order>(`/account/orders/${q.data!.id}/parcels/${so.id}/cancel`, { method: "POST", body: {} }),
+  const cancelPlaced = useMutation({
+    mutationFn: () => api<Order>(`/account/orders/${q.data!.id}/cancel`, { method: "POST", body: {} }),
     onSuccess: (o) => {
       qc.setQueryData(["order", orderRef], o);
       qc.invalidateQueries({ queryKey: ["orders"] });
-      setCancelling(null);
-      toast.success(o.payment_method === "cod" ? "Parcel cancelled" : "Parcel cancelled. Your refund is on its way (5–7 working days).");
+      setCancelling(false);
+      toast.success(o.payment_method === "cod" ? "Order cancelled" : "Order cancelled. Your refund is on its way (5–7 working days).");
     },
     onError: (e) => toast.error(e instanceof ApiError ? e.message : "Could not cancel"),
   });
   const requestReturn = useMutation({
     mutationFn: () => api(`/account/orders/${q.data!.id}/returns`, {
       method: "POST",
-      body: { order_item_id: returning!.item.id, quantity: ret.quantity, reason: ret.reason, details: ret.details.trim() || null },
+      body: { order_item_id: returning!.id, quantity: ret.quantity, reason: ret.reason, details: ret.details.trim() || null },
     }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["order", orderRef] });
       qc.invalidateQueries({ queryKey: ["returns"] });
       setReturning(null);
-      toast.success("Return requested. The artist will respond soon.");
+      toast.success("Return requested. We'll get back to you within two working days.");
     },
     onError: (e) => toast.error(e instanceof ApiError ? e.message : "Could not request the return"),
   });
@@ -80,14 +83,11 @@ export function OrderDetail({ orderRef }: { orderRef: string }) {
       <Link href="/account/orders" className="flex items-center gap-1 text-sm text-muted-foreground hover:text-ink"><ArrowLeft className="size-4" /> All orders</Link>
 
       {placed && o.status !== "pending_payment" && o.status !== "cancelled" && (
-        <div className="flex items-start gap-3 border border-emerald/30 bg-emerald/5 p-5">
-          <CheckCircle2 className="mt-0.5 size-6 shrink-0 text-emerald" />
+        <div className="flex items-start gap-3 border border-burgundy/30 bg-burgundy/5 p-5">
+          <CheckCircle2 className="mt-0.5 size-6 shrink-0 text-burgundy" />
           <div>
-            <p className="display text-2xl">JazakAllah khair, your order is placed</p>
-            <p className="text-sm text-muted-foreground">
-              We&apos;ve emailed a confirmation to {o.contact_email}.
-              {o.seller_orders.length > 1 && ` Your pieces come from ${o.seller_orders.length} artists and will arrive in separate parcels.`}
-            </p>
+            <p className="display text-2xl">JazakAllah khair, your order is confirmed</p>
+            <p className="text-sm text-muted-foreground">We&apos;ve emailed a confirmation to {o.contact_email}.</p>
           </div>
         </div>
       )}
@@ -125,11 +125,9 @@ export function OrderDetail({ orderRef }: { orderRef: string }) {
 
       <div className="grid gap-6 lg:grid-cols-[1fr_300px]">
         <div className="grid gap-5">
-          {o.seller_orders.map((so) => (
-            <Parcel key={so.id} so={so}
-              onCancel={() => setCancelling(so)}
-              onReturn={(item) => { setReturning({ so, item }); setRet({ quantity: 1, reason: "", details: "" }); }} />
-          ))}
+          <OrderBody o={o}
+            onCancel={() => setCancelling(true)}
+            onReturn={(item) => { setReturning(item); setRet({ quantity: 1, reason: "", details: "" }); }} />
         </div>
         <aside className="grid h-fit gap-5">
           <section className="border bg-card p-5 text-sm">
@@ -161,7 +159,7 @@ export function OrderDetail({ orderRef }: { orderRef: string }) {
             <section className="border bg-card p-5 text-sm">
               <h2 className="mb-3 font-medium">Activity</h2>
               <ol className="space-y-3 border-l pl-4">
-                {o.history.filter((h) => !h.seller_order_id).map((h, i) => (
+                {o.history.map((h, i) => (
                   <li key={i}>
                     <p>{titleCase(h.to_status)}</p>
                     <p className="text-xs text-muted-foreground">{fmtDateTime(h.created_at)}{h.note && ` · ${h.note}`}</p>
@@ -173,17 +171,17 @@ export function OrderDetail({ orderRef }: { orderRef: string }) {
         </aside>
       </div>
 
-      <Dialog open={!!cancelling} onOpenChange={(v) => !v && setCancelling(null)}>
+      <Dialog open={cancelling} onOpenChange={setCancelling}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Cancel the parcel from {cancelling?.store_name}?</DialogTitle>
+            <DialogTitle>Cancel order {o.order_number}?</DialogTitle>
             <DialogDescription>
-              {o.payment_method === "cod" ? "Nothing has been charged for it." : `You'll be refunded ${cancelling ? money(cancelling.total_paise) : ""} to your original payment method.`}
+              {o.payment_method === "cod" ? "Nothing has been charged." : `You'll be refunded ${money(o.total_paise - o.refunded_paise)} to your original payment method.`}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setCancelling(null)}>Keep it</Button>
-            <Button variant="destructive" disabled={cancelParcel.isPending} onClick={() => cancelParcel.mutate(cancelling!)}>Cancel parcel</Button>
+            <Button variant="outline" onClick={() => setCancelling(false)}>Keep it</Button>
+            <Button variant="destructive" disabled={cancelPlaced.isPending} onClick={() => cancelPlaced.mutate()}>Cancel order</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -191,16 +189,16 @@ export function OrderDetail({ orderRef }: { orderRef: string }) {
       <Dialog open={!!returning} onOpenChange={(v) => !v && setReturning(null)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Return {returning?.item.product_title}</DialogTitle>
+            <DialogTitle>Return {returning?.product_title}</DialogTitle>
             <DialogDescription>
-              Return window closes {fmtDate(returning?.so.return_deadline)}. Once the artist approves, send the item back; you&apos;re refunded when it arrives.
+              Return window closes {fmtDate(o.return_deadline)}. Once we approve, send the item back; you&apos;re refunded when it arrives and has been checked.
             </DialogDescription>
           </DialogHeader>
           <form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); requestReturn.mutate(); }}>
-            {returning && returning.item.returnable_quantity > 1 && (
+            {returning && returning.returnable_quantity > 1 && (
               <label className="grid gap-1.5 text-sm">Quantity
                 <NativeSelect value={ret.quantity} onChange={(e) => setRet({ ...ret, quantity: Number(e.target.value) })}>
-                  {Array.from({ length: returning.item.returnable_quantity }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1}</option>)}
+                  {Array.from({ length: returning.returnable_quantity }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1}</option>)}
                 </NativeSelect>
               </label>
             )}
@@ -225,47 +223,39 @@ export function OrderDetail({ orderRef }: { orderRef: string }) {
   );
 }
 
-function Parcel({ so, onCancel, onReturn }: { so: SellerOrder; onCancel: () => void; onReturn: (item: OrderItem) => void }) {
-  const idx = STEPS.indexOf(so.status as (typeof STEPS)[number]);
-  const stepIdx = so.status === "processing" ? 1 : idx;
-  const showSteps = !["pending_payment", "cancelled", "rejected"].includes(so.status);
+function OrderBody({ o, onCancel, onReturn }: { o: Order; onCancel: () => void; onReturn: (item: OrderItem) => void }) {
+  const stepIdx = STEP_INDEX[o.status] ?? -1;
+  const showSteps = !["pending_payment", "cancelled"].includes(o.status);
   return (
-    <section className="border bg-card" aria-label={`Parcel ${so.sub_order_number}`}>
+    <section className="border bg-card" aria-label="Items and delivery">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b px-5 py-3 text-sm">
-        <span>
-          <span className="text-muted-foreground">{so.sub_order_number} · from </span>
-          <Link href={`/artists/${so.store_slug}`} className="font-medium hover:underline">{so.store_name}</Link>
-        </span>
-        <span className="flex items-center gap-2">
-          <MessageSellerButton sellerOrderId={so.id} storeName={so.store_name} label="Message artist" variant="ghost" />
-          <StatusBadge status={so.status} />
-        </span>
+        <span className="text-muted-foreground">{o.items.length} item{o.items.length === 1 ? "" : "s"}</span>
+        <AskYaqutButton orderId={o.id} label="Ask about this order" variant="ghost" />
       </div>
       {showSteps && stepIdx >= 0 && (
-        <ol className="grid grid-cols-5 gap-1 px-5 pt-4 text-center text-[11px] text-muted-foreground" aria-label="Progress">
+        <ol className="grid grid-cols-6 gap-1 px-5 pt-4 text-center text-[11px] text-muted-foreground" aria-label="Progress">
           {STEPS.map((s, i) => (
             <li key={s} className="grid gap-1.5">
-              <span className={`h-1 rounded-full ${i <= stepIdx ? "bg-emerald" : "bg-muted"}`} />
+              <span className={`h-1 rounded-full ${i <= stepIdx ? "bg-burgundy" : "bg-muted"}`} />
               <span className={i <= stepIdx ? "text-ink" : undefined}>{STEP_LABEL[s]}</span>
             </li>
           ))}
         </ol>
       )}
-      {so.cancel_reason && ["cancelled", "rejected"].includes(so.status) && <p className="px-5 pt-3 text-sm text-muted-foreground">{so.cancel_reason}</p>}
-      {so.shipments.filter((sh) => sh.direction === "forward").map((sh) => (
+      {o.shipments.filter((sh) => sh.direction === "forward").map((sh) => (
         <div key={sh.id} className="mx-5 mt-4 flex flex-wrap items-center justify-between gap-2 rounded bg-paper px-3 py-2 text-sm">
-          <span className="flex items-center gap-2"><Truck className="size-4 text-emerald" /> {sh.carrier} · <span className="font-mono">{sh.tracking_number}</span></span>
-          {sh.tracking_url && <a href={sh.tracking_url} target="_blank" rel="noopener noreferrer" className="text-emerald hover:underline">Track parcel</a>}
+          <span className="flex items-center gap-2"><Truck className="size-4 text-burgundy" /> {sh.carrier} · <span className="font-mono">{sh.tracking_number}</span></span>
+          {sh.tracking_url && <a href={sh.tracking_url} target="_blank" rel="noopener noreferrer" className="text-burgundy hover:underline">Track with courier</a>}
         </div>
       ))}
       <ul className="divide-y">
-        {so.items.map((i) => (
+        {o.items.map((i) => (
           <li key={i.id} className="flex gap-4 p-5">
             <Link href={`/p/${i.product_slug}`} className="relative aspect-[4/5] w-16 shrink-0 overflow-hidden bg-muted">
               {i.image_url && <Image src={i.image_url} alt="" fill sizes="64px" className="object-cover" unoptimized />}
             </Link>
             <div className="min-w-0 flex-1 text-sm">
-              <Link href={`/p/${i.product_slug}`} className="font-medium hover:text-emerald">{i.product_title}</Link>
+              <Link href={`/p/${i.product_slug}`} className="font-medium hover:text-burgundy">{i.product_title}</Link>
               {i.variant_title && i.variant_title !== "Default" && <p className="text-muted-foreground">{i.variant_title}</p>}
               {i.customization.map((c) => (
                 <p key={c.field_id} className="text-muted-foreground">{c.label}: <span dir={c.rtl ? "rtl" : undefined} className={c.rtl ? "text-arabic text-ink" : "text-ink"}>{c.value}</span></p>
@@ -276,27 +266,28 @@ function Parcel({ so, onCancel, onReturn }: { so: SellerOrder; onCancel: () => v
               <span className="tabular-nums">{money(i.line_total_paise - i.discount_paise)}</span>
               {i.status !== "active" && <StatusBadge status={i.status} />}
               {i.returnable_quantity > 0 && (
-                <button className="text-xs text-emerald hover:underline" onClick={() => onReturn(i)}>Return item</button>
+                <button className="text-xs text-burgundy hover:underline" onClick={() => onReturn(i)}>Return item</button>
               )}
             </div>
           </li>
         ))}
       </ul>
-      {so.returns.length > 0 && (
+      {o.returns.length > 0 && (
         <ul className="grid gap-1 border-t px-5 py-3 text-sm">
-          {so.returns.map((r) => (
+          {o.returns.map((r) => (
             <li key={r.id} className="flex items-center justify-between gap-2">
-              <span className="text-muted-foreground">Return: {r.quantity} × {r.product_title}{r.seller_note ? ` · “${r.seller_note}”` : ""}</span>
+              <span className="text-muted-foreground">Return: {r.quantity} × {r.product_title}{r.staff_note ? ` · “${r.staff_note}”` : ""}</span>
               <StatusBadge status={r.status} />
             </li>
           ))}
         </ul>
       )}
-      <div className="flex flex-wrap items-center justify-end gap-6 border-t px-5 py-3 text-sm text-muted-foreground">
-        {so.can_cancel && <button className="mr-auto text-destructive hover:underline" onClick={onCancel}>Cancel this parcel</button>}
-        <span>Shipping {so.shipping_paise ? money(so.shipping_paise) : "free"}</span>
-        <span className="text-ink">Parcel total {money(so.total_paise)}</span>
-      </div>
+      {o.can_cancel && o.status === "confirmed" && (
+        <div className="flex items-center border-t px-5 py-3 text-sm">
+          <button className="text-destructive hover:underline" onClick={onCancel}>Cancel this order</button>
+          <span className="ml-3 text-xs text-muted-foreground">Possible until we start preparing it.</span>
+        </div>
+      )}
     </section>
   );
 }

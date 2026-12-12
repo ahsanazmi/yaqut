@@ -1,4 +1,8 @@
-"""Admin order management: search, full detail and support overrides."""
+"""Admin order management: queues, fulfilment actions, returns and refunds.
+
+YAQUT fulfils every order itself. Reading needs `orders:read`; changing an order needs
+`orders:manage`; refunds outside the normal flows need `refunds:issue`.
+"""
 
 import uuid
 from datetime import date, datetime, time, timedelta
@@ -6,44 +10,77 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 
 from app.api.deps import DB, require_permission
 from app.core.errors import NotFound, ValidationFailed
-from app.core.pagination import PageParams, paginate
+from app.core.pagination import Page, PageParams, paginate
 from app.modules.admin.finance import refund_out
 from app.modules.identity.models import User
-from app.modules.ledger import service as ledger
 from app.modules.orders import fulfilment
-from app.modules.orders.models import Order, OrderStatusHistory, ReturnRequest, SellerOrder
-from app.modules.orders.schemas import item_out, return_out, shipment_out
+from app.modules.orders.models import IN_TRANSIT_STATUSES, Order, OrderItem, ReturnRequest
+from app.modules.orders.router import order_out
+from app.modules.orders.schemas import (
+    AdvanceIn,
+    InternalNoteIn,
+    ReasonIn,
+    ReceiveReturnIn,
+    ReturnDecisionIn,
+    ReturnOut,
+    ShipIn,
+    return_out,
+)
 from app.modules.payments import service as payments
 from app.modules.payments.models import Payment, Refund
 from app.modules.platform.service import audit
-from app.modules.shipping.models import Shipment
+from app.modules.shipping.providers import KNOWN_CARRIERS
 
 router = APIRouter(prefix="/admin/orders", tags=["admin: orders"])
+returns_router = APIRouter(prefix="/admin/returns", tags=["admin: returns"])
 OrdersRead = Annotated[User, Depends(require_permission("orders:read"))]
 OrdersManage = Annotated[User, Depends(require_permission("orders:manage"))]
 RefundsIssue = Annotated[User, Depends(require_permission("refunds:issue"))]
 
+QUEUES = {
+    "to_process": ("confirmed", "processing"),
+    "to_dispatch": ("packed", "ready_for_dispatch"),
+    "in_transit": IN_TRANSIT_STATUSES,
+    "delivered": ("delivered",),
+    "cancelled": ("cancelled",),
+    "returned": ("returned",),
+    "unpaid": ("pending_payment",),
+}
 
-@router.get("")
+
+@router.get("", summary="Search and filter orders")
 async def list_orders(
     _: OrdersRead,
     session: DB,
     params: PageParams = Depends(),
-    q: str | None = Query(default=None, max_length=120, description="Order number or customer email"),
+    q: str | None = Query(default=None, max_length=120, description="Order number, customer email or SKU"),
+    queue: str | None = Query(default=None, description=" | ".join(QUEUES)),
     status: str | None = None,
     payment_status: str | None = None,
     payment_method: str | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
 ):
-    stmt = select(Order, User.full_name).join(User, User.id == Order.customer_id)
+    open_returns = (
+        select(func.count())
+        .where(ReturnRequest.order_id == Order.id, ReturnRequest.status.in_(fulfilment.OPEN_RETURN_STATUSES))
+        .scalar_subquery()
+    )
+    stmt = select(Order, User.full_name, open_returns).join(User, User.id == Order.customer_id)
     if q:
         like = f"%{q.strip()}%"
-        stmt = stmt.where(or_(Order.order_number.ilike(like), Order.contact_email.ilike(like)))
+        by_sku = select(OrderItem.order_id).where(OrderItem.sku.ilike(like))
+        stmt = stmt.where(
+            or_(Order.order_number.ilike(like), Order.contact_email.ilike(like), Order.id.in_(by_sku))
+        )
+    if queue in QUEUES:
+        stmt = stmt.where(Order.status.in_(QUEUES[queue]))
+    elif queue == "returns":
+        stmt = stmt.where(open_returns > 0)
     if status:
         stmt = stmt.where(Order.status == status)
     if payment_status:
@@ -54,7 +91,9 @@ async def list_orders(
         stmt = stmt.where(Order.created_at >= datetime.combine(date_from, time.min))
     if date_to:
         stmt = stmt.where(Order.created_at < datetime.combine(date_to + timedelta(days=1), time.min))
-    rows, total = await paginate(session, stmt.order_by(Order.created_at.desc()), params, scalars=False)
+    # Oldest first for work queues (first in, first out); newest first otherwise.
+    order_by = Order.placed_at.asc() if queue in ("to_process", "to_dispatch") else Order.created_at.desc()
+    rows, total = await paginate(session, stmt.order_by(order_by), params, scalars=False)
     return {
         "items": [
             {
@@ -62,16 +101,18 @@ async def list_orders(
                 "order_number": o.order_number,
                 "customer_name": name,
                 "contact_email": o.contact_email,
+                "city": (o.shipping_address or {}).get("city"),
                 "status": o.status,
                 "payment_method": o.payment_method,
                 "payment_status": o.payment_status,
                 "total_paise": o.total_paise,
                 "refunded_paise": o.refunded_paise,
-                "store_count": len(o.seller_orders),
                 "item_count": sum(i.quantity for i in o.items),
+                "open_returns": n_returns or 0,
                 "created_at": o.created_at,
+                "placed_at": o.placed_at,
             }
-            for o, name in rows
+            for o, name, n_returns in rows
         ],
         "total": total,
         "page": params.page,
@@ -79,12 +120,25 @@ async def list_orders(
     }
 
 
+@router.get("/counts", summary="Number of orders in each work queue")
+async def queue_counts(_: OrdersRead, session: DB):
+    counts = dict((await session.execute(select(Order.status, func.count()).group_by(Order.status))).all())
+    open_returns = await session.scalar(
+        select(func.count()).where(ReturnRequest.status.in_(fulfilment.OPEN_RETURN_STATUSES))
+    )
+    out = {k: sum(counts.get(s, 0) for s in v) for k, v in QUEUES.items()}
+    out["returns"] = open_returns or 0
+    return out
+
+
+@router.get("/carriers", summary="Courier suggestions for the dispatch form")
+async def carriers(_: OrdersRead):
+    return sorted(KNOWN_CARRIERS)
+
+
 async def _detail(session, order: Order) -> dict:
-    await session.refresh(order, ["seller_orders", "items"])
+    base = await order_out(session, order, history=True)
     customer = await session.get(User, order.customer_id)
-    so_ids = [so.id for so in order.seller_orders]
-    shipments = (await session.scalars(select(Shipment).where(Shipment.seller_order_id.in_(so_ids)))).all()
-    returns = (await session.scalars(select(ReturnRequest).where(ReturnRequest.order_id == order.id))).all()
     pays = (
         await session.scalars(
             select(Payment).where(Payment.order_id == order.id).order_by(Payment.created_at)
@@ -93,67 +147,16 @@ async def _detail(session, order: Order) -> dict:
     refunds = (
         await session.scalars(select(Refund).where(Refund.order_id == order.id).order_by(Refund.created_at))
     ).all()
-    hist = (
-        await session.scalars(
-            select(OrderStatusHistory)
-            .where(OrderStatusHistory.order_id == order.id)
-            .order_by(OrderStatusHistory.id)
-        )
-    ).all()
     return {
-        "id": order.id,
-        "order_number": order.order_number,
-        "status": order.status,
-        "payment_method": order.payment_method,
-        "payment_status": order.payment_status,
-        "subtotal_paise": order.subtotal_paise,
-        "discount_paise": order.discount_paise,
-        "shipping_paise": order.shipping_paise,
-        "tax_paise": order.tax_paise,
-        "total_paise": order.total_paise,
-        "refunded_paise": order.refunded_paise,
-        "coupon_code": order.coupon_code,
-        "shipping_address": order.shipping_address,
-        "customer_note": order.customer_note,
-        "created_at": order.created_at,
-        "placed_at": order.placed_at,
-        "cancel_reason": order.cancel_reason,
+        **base.model_dump(),
+        "internal_note": order.internal_note,
+        "allowed_actions": fulfilment.allowed_actions(order),
         "customer": {
             "id": customer.id,
             "full_name": customer.full_name,
             "email": customer.email,
             "phone": order.contact_phone,
         },
-        "seller_orders": [
-            {
-                "id": so.id,
-                "seller_id": so.seller_id,
-                "sub_order_number": so.sub_order_number,
-                "status": so.status,
-                "store_name": so.store_name,
-                "store_slug": so.store_slug,
-                "subtotal_paise": so.subtotal_paise,
-                "discount_paise": so.discount_paise,
-                "shipping_paise": so.shipping_paise,
-                "total_paise": so.total_paise,
-                "commission_paise": so.commission_paise,
-                "tcs_paise": so.tcs_paise,
-                "tds_paise": so.tds_paise,
-                "seller_net_paise": so.seller_net_paise,
-                "refunded_paise": so.refunded_paise,
-                "cancel_reason": so.cancel_reason,
-                "can_cancel": "cancelled" in fulfilment.TRANSITIONS.get(so.status, {}),
-                "can_deliver": so.status == "shipped",
-                "items": [item_out(i) for i in so.items],
-                "shipments": [shipment_out(s) for s in shipments if s.seller_order_id == so.id],
-                "returns": [
-                    return_out(r, next((i for i in so.items if i.id == r.order_item_id), None))
-                    for r in returns
-                    if r.seller_order_id == so.id
-                ],
-            }
-            for so in order.seller_orders
-        ],
         "payments": [
             {
                 "id": p.id,
@@ -170,17 +173,6 @@ async def _detail(session, order: Order) -> dict:
             for p in pays
         ],
         "refunds": [refund_out(r) for r in refunds],
-        "history": [
-            {
-                "to_status": h.to_status,
-                "from_status": h.from_status,
-                "seller_order_id": h.seller_order_id,
-                "actor_role": h.actor_role,
-                "note": h.note,
-                "created_at": h.created_at,
-            }
-            for h in hist
-        ],
     }
 
 
@@ -194,37 +186,72 @@ async def _order(session, order_id: uuid.UUID, *, lock: bool = False) -> Order:
     return order
 
 
-@router.get("/{order_id}")
+@router.get("/{order_id}", summary="Full order detail")
 async def get_order(order_id: uuid.UUID, _: OrdersRead, session: DB):
     return await _detail(session, await _order(session, order_id))
 
 
-class ReasonIn(BaseModel):
-    reason: str = Field(min_length=3, max_length=255)
-
-
-async def _seller_order(session, order: Order, so_id: uuid.UUID) -> SellerOrder:
-    if so_id not in {so.id for so in order.seller_orders}:
-        raise NotFound("Parcel not found")
-    return await fulfilment.lock_seller_order(session, so_id)
-
-
-@router.post("/{order_id}/parcels/{so_id}/cancel", summary="Cancel a parcel on the customer's behalf")
-async def cancel_parcel(
-    order_id: uuid.UUID, so_id: uuid.UUID, data: ReasonIn, user: OrdersManage, session: DB, request: Request
-):
-    order = await _order(session, order_id)
-    so = await _seller_order(session, order, so_id)
-    refund = await fulfilment.cancel(session, so, user, role="admin", reason=data.reason)
+def _audit(session, user, action, order, request, **after):
     audit(
         session,
         actor=user,
-        action="order.parcel_cancel",
-        entity_type="seller_order",
-        entity_id=so.id,
-        after={"reason": data.reason},
+        action=action,
+        entity_type="order",
+        entity_id=order.id,
+        after=after or None,
         request=request,
     )
+
+
+@router.post("/{order_id}/advance", summary="Move to processing, packed or ready for dispatch")
+async def advance(order_id: uuid.UUID, data: AdvanceIn, user: OrdersManage, session: DB, request: Request):
+    order = await _order(session, order_id, lock=True)
+    await fulfilment.advance(session, order, data.status, user, note=data.note)
+    _audit(session, user, f"order.{data.status}", order, request)
+    await session.commit()
+    return await _detail(session, order)
+
+
+@router.post("/{order_id}/ship", summary="Record dispatch with courier and tracking number")
+async def ship(order_id: uuid.UUID, data: ShipIn, user: OrdersManage, session: DB, request: Request):
+    order = await _order(session, order_id, lock=True)
+    await fulfilment.ship(
+        session,
+        order,
+        user,
+        carrier=data.carrier,
+        tracking_number=data.tracking_number,
+        tracking_url=data.tracking_url,
+        weight_grams=data.weight_grams,
+    )
+    _audit(session, user, "order.ship", order, request, carrier=data.carrier, tracking=data.tracking_number)
+    await session.commit()
+    return await _detail(session, order)
+
+
+@router.post("/{order_id}/out-for-delivery", summary="Record that the courier is out for delivery")
+async def out_for_delivery(order_id: uuid.UUID, user: OrdersManage, session: DB, request: Request):
+    order = await _order(session, order_id, lock=True)
+    await fulfilment.mark_out_for_delivery(session, order, user)
+    _audit(session, user, "order.out_for_delivery", order, request)
+    await session.commit()
+    return await _detail(session, order)
+
+
+@router.post("/{order_id}/deliver", summary="Confirm delivery (e.g. courier proof of delivery)")
+async def deliver(order_id: uuid.UUID, user: OrdersManage, session: DB, request: Request):
+    order = await _order(session, order_id, lock=True)
+    await fulfilment.mark_delivered(session, order, user)
+    _audit(session, user, "order.deliver", order, request)
+    await session.commit()
+    return await _detail(session, order)
+
+
+@router.post("/{order_id}/cancel", summary="Cancel before dispatch: restock and refund")
+async def cancel(order_id: uuid.UUID, data: ReasonIn, user: OrdersManage, session: DB, request: Request):
+    order = await _order(session, order_id, lock=True)
+    refund = await fulfilment.cancel(session, order, user, role=fulfilment.STAFF, reason=data.reason)
+    _audit(session, user, "order.cancel", order, request, reason=data.reason)
     await session.commit()
     if refund:
         await payments.execute_refund(session, refund.id)
@@ -232,21 +259,10 @@ async def cancel_parcel(
     return await _detail(session, order)
 
 
-@router.post("/{order_id}/parcels/{so_id}/deliver", summary="Confirm delivery (e.g. courier proof received)")
-async def deliver_parcel(
-    order_id: uuid.UUID, so_id: uuid.UUID, user: OrdersManage, session: DB, request: Request
-):
-    order = await _order(session, order_id)
-    so = await _seller_order(session, order, so_id)
-    await fulfilment.mark_delivered(session, so, user, role="admin")
-    audit(
-        session,
-        actor=user,
-        action="order.parcel_deliver",
-        entity_type="seller_order",
-        entity_id=so.id,
-        request=request,
-    )
+@router.put("/{order_id}/note", summary="Internal staff note (never shown to the customer)")
+async def internal_note(order_id: uuid.UUID, data: InternalNoteIn, _: OrdersManage, session: DB):
+    order = await _order(session, order_id, lock=True)
+    order.internal_note = (data.note or "").strip() or None
     await session.commit()
     return await _detail(session, order)
 
@@ -254,24 +270,14 @@ async def deliver_parcel(
 class RefundIn(BaseModel):
     amount_paise: int = Field(gt=0)
     reason: str = Field(min_length=3, max_length=255)
-    seller_order_id: uuid.UUID | None = None
-    charge_seller: bool = Field(
-        default=False,
-        description="Debit the seller's balance (otherwise the platform absorbs it as goodwill)",
-    )
     idempotency_key: str = Field(min_length=8, max_length=100)
 
 
 @router.post("/{order_id}/refunds", summary="Issue a partial or goodwill refund")
-async def issue_refund(
-    order_id: uuid.UUID, data: RefundIn, user: RefundsIssue, session: DB, request: Request
-):
+async def issue_refund(order_id: uuid.UUID, data: RefundIn, user: RefundsIssue, session: DB):
     order = await _order(session, order_id, lock=True)
-    if order.payment_status in ("pending", "failed", "expired"):
-        raise ValidationFailed("This order has not been paid", code="not_paid")
-    so = await _seller_order(session, order, data.seller_order_id) if data.seller_order_id else None
-    if data.charge_seller and so is None:
-        raise ValidationFailed("Choose the parcel whose seller should be charged")
+    if order.payment_status in ("pending", "failed", "expired", "cod_pending"):
+        raise ValidationFailed("Nothing has been paid on this order yet", code="not_paid")
     payment = None
     if order.payment_method == "razorpay":
         payment = await session.scalar(
@@ -290,24 +296,87 @@ async def issue_refund(
         amount=data.amount_paise,
         reason=data.reason,
         key=f"admin-{data.idempotency_key}",
-        seller_order=so,
         actor=user,
     )
-    if data.charge_seller and so is not None and so.ledger_accrued_at:
-        wallet = await ledger.wallet_for(session, so.seller_id, lock=True)
-        await ledger.post(
-            session,
-            wallet,
-            type="refund_debit",
-            bucket="available" if so.funds_released_at else "pending",
-            amount=-data.amount_paise,
-            source_type="refund",
-            source_id=refund.id,
-            seller_order_id=so.id,
-            description=f"Refund charged to seller: {data.reason}"[:255],
-            actor_id=user.id,
-        )
     await session.commit()
     await payments.execute_refund(session, refund.id)
     await session.commit()
     return await _detail(session, order)
+
+
+# ---------------------------------------------------------------- returns
+
+
+@returns_router.get("", response_model=Page[ReturnOut], summary="Return requests")
+async def list_returns(
+    _: OrdersRead,
+    session: DB,
+    params: PageParams = Depends(),
+    status: str | None = Query(default=None, description="open | requested | approved | refunded | rejected"),
+):
+    stmt = (
+        select(ReturnRequest, OrderItem, Order.order_number)
+        .join(OrderItem, OrderItem.id == ReturnRequest.order_item_id)
+        .join(Order, Order.id == ReturnRequest.order_id)
+    )
+    if status == "open":
+        stmt = stmt.where(ReturnRequest.status.in_(fulfilment.OPEN_RETURN_STATUSES))
+    elif status:
+        stmt = stmt.where(ReturnRequest.status == status)
+    rows, total = await paginate(
+        session, stmt.order_by(ReturnRequest.created_at.desc()), params, scalars=False
+    )
+    return Page(
+        items=[return_out(r, i, num) for r, i, num in rows],
+        total=total,
+        page=params.page,
+        page_size=params.page_size,
+    )
+
+
+async def _return(session, return_id: uuid.UUID) -> ReturnRequest:
+    rr = await session.scalar(select(ReturnRequest).where(ReturnRequest.id == return_id).with_for_update())
+    if rr is None:
+        raise NotFound("Return not found")
+    return rr
+
+
+@returns_router.post("/{return_id}/decision", response_model=ReturnOut, summary="Approve or decline a return")
+async def decide_return(
+    return_id: uuid.UUID, data: ReturnDecisionIn, user: OrdersManage, session: DB, request: Request
+):
+    rr = await _return(session, return_id)
+    await fulfilment.decide_return(session, rr, user, approve=data.approve, note=data.note)
+    audit(
+        session,
+        actor=user,
+        action="return.approve" if data.approve else "return.reject",
+        entity_type="return_request",
+        entity_id=rr.id,
+        after={"note": data.note},
+        request=request,
+    )
+    await session.commit()
+    return return_out(rr, await session.get(OrderItem, rr.order_item_id))
+
+
+@returns_router.post("/{return_id}/receive", response_model=ReturnOut, summary="Item received back: refund")
+async def receive_return(
+    return_id: uuid.UUID, data: ReceiveReturnIn, user: OrdersManage, session: DB, request: Request
+):
+    """`restock` puts the item back into sellable stock; leave it false if it is damaged."""
+    rr = await _return(session, return_id)
+    refund = await fulfilment.receive_return(session, rr, user, restock=data.restock)
+    audit(
+        session,
+        actor=user,
+        action="return.receive",
+        entity_type="return_request",
+        entity_id=rr.id,
+        after={"restock": data.restock},
+        request=request,
+    )
+    await session.commit()
+    await payments.execute_refund(session, refund.id)
+    await session.commit()
+    return return_out(rr, await session.get(OrderItem, rr.order_item_id))

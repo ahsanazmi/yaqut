@@ -88,7 +88,6 @@ class UserOut(BaseModel):
     roles: list[str]
     permissions: list[str]
     is_staff: bool
-    seller_status: str | None = None
     created_at: datetime
 
 

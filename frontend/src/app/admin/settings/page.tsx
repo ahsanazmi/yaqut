@@ -23,27 +23,20 @@ type Spec = {
 
 const SECTIONS: { key: string; title: string; description: string; fields: Spec[] }[] = [
   {
-    key: "commission",
-    title: "Commission",
-    description: "Used when no seller or category rule applies (see Finance → Commission).",
-    fields: [{ key: "default_rate_bps", label: "Default commission (%)", kind: "percent", max: 50 }],
-  },
-  {
     key: "shipping",
     title: "Shipping",
-    description: "Charged per seller parcel at checkout.",
+    description: "Charged per order at checkout.",
     fields: [
-      { key: "default_flat_paise", label: "Flat rate per parcel (₹)", kind: "rupees" },
-      { key: "free_shipping_above_paise", label: "Free when a parcel's items reach (₹)", kind: "rupees", optional: true, hint: "Blank = never free" },
+      { key: "default_flat_paise", label: "Flat rate per order (₹)", kind: "rupees" },
+      { key: "free_shipping_above_paise", label: "Free when the items total reaches (₹)", kind: "rupees", optional: true, hint: "Blank = never free" },
     ],
   },
   {
     key: "tax",
-    title: "Tax withholding",
-    description: "Prices always include GST. Confirm these rates with your chartered accountant.",
+    title: "GST",
+    description: "Prices on the shop always include GST. Enter the GSTIN only once it is registered and verified; it is printed on invoices.",
     fields: [
-      { key: "tcs_rate_bps", label: "TCS under GST (%)", kind: "percent", max: 5 },
-      { key: "tds_rate_bps", label: "TDS under 194-O (%)", kind: "percent", max: 5 },
+      { key: "gstin", label: "GSTIN", kind: "text", optional: true, max: 15, hint: "Leave blank until registered" },
     ],
   },
   {
@@ -58,22 +51,9 @@ const SECTIONS: { key: string; title: string; description: string; fields: Spec[
   {
     key: "orders",
     title: "Orders & returns",
-    description: "Seller earnings are released once the return window after delivery closes.",
+    description: "Customers can request a return for this many days after delivery. Products marked as not returnable (for example personalised pieces) cannot be returned.",
     fields: [
       { key: "return_window_days", label: "Return window (days)", kind: "int", min: 0, max: 60 },
-      { key: "auto_cancel_unaccepted_hours", label: "Auto-cancel parcels not accepted within (hours)", kind: "int", min: 12, max: 240 },
-    ],
-  },
-  {
-    key: "payouts",
-    title: "Payouts",
-    description: "How often sellers are paid and the smallest transfer.",
-    fields: [
-      {
-        key: "schedule", label: "Schedule", kind: "select",
-        options: [{ value: "weekly", label: "Weekly" }, { value: "fortnightly", label: "Fortnightly" }, { value: "monthly", label: "Monthly" }, { value: "manual", label: "Manual" }],
-      },
-      { key: "min_payout_paise", label: "Minimum payout (₹)", kind: "rupees" },
     ],
   },
   {
@@ -179,7 +159,7 @@ export default function AdminSettingsPage() {
   const q = useQuery({ queryKey: ["admin", "settings"], queryFn: () => api<SettingsMap>("/admin/settings") });
   return (
     <>
-      <PageHeader title="Settings" description="Marketplace rules. Every change is recorded in the audit log and applies to new orders." />
+      <PageHeader title="Settings" description="Shop rules. Every change is recorded in the audit log and applies to new orders." />
       {q.isLoading ? <LoadingRows rows={6} /> : q.error || !q.data ? <ErrorState error={q.error} retry={() => q.refetch()} /> : (
         <div className="grid gap-6 xl:grid-cols-2">
           {SECTIONS.map((s) => <SettingsForm key={s.key} section={s} value={q.data[s.key] ?? {}} />)}

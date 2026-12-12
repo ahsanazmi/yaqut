@@ -29,7 +29,7 @@ function NavLinks({ items, onNavigate }: { items: NavItem[]; onNavigate?: () => 
               aria-current={active ? "page" : undefined}
               className={cn(
                 "flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors",
-                active ? "bg-emerald text-paper" : "text-ink/75 hover:bg-sidebar-accent hover:text-ink",
+                active ? "bg-burgundy text-paper" : "text-ink/75 hover:bg-sidebar-accent hover:text-ink",
               )}
             >
               <Icon className="size-4" />

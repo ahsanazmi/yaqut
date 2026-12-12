@@ -31,3 +31,10 @@ export const fmtDateTime = (iso?: string | null) => (iso ? dateTimeFmt.format(ne
 export function titleCase(s: string) {
   return s.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }
+
+/** "45 × 30 × 2 cm" from millimetre dimensions; null when not set. */
+export function fmtDimensions(v?: { length_mm: number | null; width_mm: number | null; height_mm: number | null } | null): string | null {
+  if (!v?.length_mm || !v.width_mm) return null;
+  const cm = (mm: number) => (mm / 10).toLocaleString("en-IN", { maximumFractionDigits: 1 });
+  return [v.length_mm, v.width_mm, v.height_mm].filter((x): x is number => !!x).map(cm).join(" × ") + " cm";
+}

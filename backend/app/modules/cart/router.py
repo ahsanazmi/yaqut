@@ -11,7 +11,6 @@ from app.modules.cart.models import CartItem, Wishlist, WishlistItem
 from app.modules.catalog import service as catalog
 from app.modules.catalog.models import Product, ProductVariant
 from app.modules.catalog.schemas import ProductCard
-from app.modules.sellers.models import SellerProfile, SellerStore
 
 router = APIRouter(prefix="/cart", tags=["cart"])
 wishlist_router = APIRouter(prefix="/wishlist", tags=["wishlist"])
@@ -29,24 +28,9 @@ class UpdateItemIn(BaseModel):
 
 async def cart_view(session, cart) -> dict:
     lines = await service.price_items(session, list(cart.items) if cart else [])
-    groups: dict[str, dict] = {}
-    for line in lines:
-        g = groups.setdefault(
-            str(line.seller.id),
-            {
-                "seller_id": line.seller.id,
-                "store_name": line.store.name,
-                "store_slug": line.store.slug,
-                "items": [],
-                "subtotal_paise": 0,
-            },
-        )
-        g["items"].append(service.line_out(line))
-        if line.purchasable:
-            g["subtotal_paise"] += line.line_total_paise
     return {
         "id": cart.id if cart else None,
-        "groups": list(groups.values()),
+        "items": [service.line_out(line) for line in lines],
         "item_count": sum(line.quantity for line in lines),
         "subtotal_paise": sum(line.line_total_paise for line in lines if line.purchasable),
         "has_issues": any(not line.purchasable for line in lines),
@@ -65,8 +49,7 @@ async def get_cart(request: Request, response: Response, user: OptionalUser, ses
 async def add_item(data: AddItemIn, request: Request, response: Response, user: OptionalUser, session: DB):
     variant = await session.get(ProductVariant, data.variant_id)
     product = await session.get(Product, variant.product_id) if variant else None
-    seller = await session.get(SellerProfile, product.seller_id) if product else None
-    if not variant or not variant.is_active or product.status != "active" or seller.status != "approved":
+    if not variant or not variant.is_active or product.status != "active" or product.deleted_at:
         raise NotFound("This item is not available")
     clean, _, _ = service.validate_customization(product.custom_fields, data.customization)
     chash = service.customization_hash(clean)
@@ -161,16 +144,15 @@ async def get_wishlist(user: CurrentUser, session: DB):
     wl = await _wishlist(session, user)
     rows = (
         await session.execute(
-            select(Product, SellerStore)
+            select(Product)
             .join(WishlistItem, WishlistItem.product_id == Product.id)
-            .join(SellerStore, SellerStore.seller_id == Product.seller_id)
             .where(WishlistItem.wishlist_id == wl.id, Product.deleted_at.is_(None))
             .order_by(WishlistItem.created_at.desc())
         )
     ).all()
     await session.commit()
-    inv = await catalog.inventory_for(session, [p for p, _ in rows])
-    return [catalog.product_card(p, inv, s) for p, s in rows]
+    inv = await catalog.inventory_for(session, [r[0] for r in rows])
+    return [catalog.product_card(r[0], inv) for r in rows]
 
 
 @wishlist_router.get("/ids", response_model=list[uuid.UUID])

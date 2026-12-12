@@ -1,7 +1,8 @@
 """S3-compatible object storage with upload validation.
 
-Public bucket: product images, store logos/banners, review images (served via public URL/CDN).
-Private bucket: seller KYC documents (served only through short-lived presigned URLs to admins).
+Public bucket: product images, CMS banners, review images (served via public URL/CDN).
+Private bucket: internal documents such as supplier invoices (served only through short-lived
+presigned URLs to staff).
 """
 
 import hashlib

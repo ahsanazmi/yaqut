@@ -109,7 +109,7 @@ export function PagesSection() {
               <Input id="seo_description" name="seo_description" maxLength={300} defaultValue={current?.seo_description ?? ""} className="h-10 bg-white" />
             </Field>
             <Field label="Content (HTML)" name="body_html" hint="Headings, paragraphs, lists, links, bold/italic and tables are kept; scripts, styles and other tags are removed when saved.">
-              <Textarea id="body_html" name="body_html" rows={14} maxLength={100_000} defaultValue={current?.body_html ?? ""} className="bg-white font-mono text-xs" placeholder="<h2>Shipping</h2>\n<p>Every piece is packed by the artist…</p>" />
+              <Textarea id="body_html" name="body_html" rows={14} maxLength={100_000} defaultValue={current?.body_html ?? ""} className="bg-white font-mono text-xs" placeholder="<h2>Shipping</h2>\n<p>Every piece is packed at our Aligarh studio…</p>" />
             </Field>
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" name="is_published" defaultChecked={current?.is_published ?? false} /> Published

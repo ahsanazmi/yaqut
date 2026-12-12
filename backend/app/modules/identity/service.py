@@ -2,7 +2,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 from fastapi import Request
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -20,6 +20,7 @@ from app.core.security import (
 from app.modules.identity.models import (
     CustomerProfile,
     OneTimeToken,
+    Permission,
     RefreshToken,
     Role,
     User,
@@ -264,4 +265,20 @@ async def change_password(
         entity_type="user",
         entity_id=user.id,
         request=request,
+    )
+
+
+async def staff_with_permission(session: AsyncSession, code: str) -> list[User]:
+    """Active staff who hold `code` (super admins hold every permission)."""
+    return list(
+        (
+            await session.scalars(
+                select(User).where(
+                    User.status == "active",
+                    User.roles.any(
+                        or_(Role.code == "super_admin", Role.permissions.any(Permission.code == code))
+                    ),
+                )
+            )
+        ).all()
     )

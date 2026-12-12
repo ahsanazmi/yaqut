@@ -59,7 +59,7 @@ export default function MyReviewsPage() {
     <div className="grid gap-10">
       <header>
         <h1 className="display text-4xl">My reviews</h1>
-        <p className="mt-1 text-sm text-muted-foreground">Your honest words help other buyers and support the artists.</p>
+        <p className="mt-1 text-sm text-muted-foreground">Your honest words help other customers choose, and help us improve.</p>
       </header>
 
       <section>
@@ -94,7 +94,7 @@ export default function MyReviewsPage() {
               <li key={r.id} className="py-5">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
-                    <Link href={`/p/${r.product_slug}#reviews`} className="font-medium hover:text-emerald">{r.product_title}</Link>
+                    <Link href={`/p/${r.product_slug}#reviews`} className="font-medium hover:text-burgundy">{r.product_title}</Link>
                     <div className="mt-1 flex items-center gap-2"><Stars value={r.rating} /><span className="text-xs text-muted-foreground">{fmtDate(r.created_at)}</span></div>
                   </div>
                   <div className="flex items-center gap-2">
@@ -118,7 +118,7 @@ export default function MyReviewsPage() {
                     ))}
                   </div>
                 )}
-                {r.seller_reply && <div className="mt-3 border-l-2 border-gold pl-3 text-sm"><p className="eyebrow">Artist&apos;s reply</p><p className="mt-1 text-ink/75">{r.seller_reply}</p></div>}
+                {r.reply && <div className="mt-3 border-l-2 border-gold pl-3 text-sm"><p className="eyebrow">Reply from YAQUT</p><p className="mt-1 text-ink/75">{r.reply}</p></div>}
               </li>
             ))}
           </ul>

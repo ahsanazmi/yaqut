@@ -1,4 +1,4 @@
-"""Product reviews from verified buyers, with photos, seller replies, helpful votes and reports."""
+"""Product reviews from verified buyers, with photos, YAQUT replies, helpful votes and reports."""
 
 import uuid
 from datetime import datetime
@@ -33,9 +33,6 @@ class Review(UUIDPk, Timestamps, Base):
     )
 
     product_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("products.id", ondelete="CASCADE"), index=True)
-    seller_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("seller_profiles.id", ondelete="CASCADE"), index=True
-    )
     customer_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     order_item_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("order_items.id", ondelete="CASCADE"), unique=True
@@ -46,8 +43,9 @@ class Review(UUIDPk, Timestamps, Base):
     verified_purchase: Mapped[bool] = mapped_column(Boolean, default=True)
     status: Mapped[str] = mapped_column(String(16), default="published")
     moderation_note: Mapped[str | None] = mapped_column(Text)
-    seller_reply: Mapped[str | None] = mapped_column(Text)
-    seller_replied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reply: Mapped[str | None] = mapped_column(Text)
+    replied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    replied_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     helpful_count: Mapped[int] = mapped_column(Integer, default=0)
     report_count: Mapped[int] = mapped_column(Integer, default=0)
 

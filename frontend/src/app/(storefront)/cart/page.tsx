@@ -16,7 +16,7 @@ export default function CartPage() {
   if (!cart?.item_count)
     return (
       <div className="mx-auto max-w-3xl px-4 py-16">
-        <EmptyState icon={ShoppingBag} title="Your cart is empty" description="Discover handmade calligraphy from artists across India."
+        <EmptyState icon={ShoppingBag} title="Your cart is empty" description="Discover Arabic, Urdu and Quranic calligraphy for your home."
           action={<Link href="/shop" className={buttonVariants({ className: "rounded-full" })}>Start shopping</Link>} />
       </div>
     );
@@ -26,20 +26,16 @@ export default function CartPage() {
       <h1 className="display mb-8 text-4xl md:text-5xl">Your cart</h1>
       <div className="grid gap-10 lg:grid-cols-[1fr_340px]">
         <div className="grid gap-8">
-          {cart.groups.map((g) => (
-            <section key={g.seller_id} aria-label={`Items from ${g.store_name}`}>
-              <p className="eyebrow mb-3">
-                Shipped by <Link href={`/artists/${g.store_slug}`} className="text-ink hover:underline">{g.store_name}</Link>
-              </p>
+          <section aria-label="Items in your cart">
               <ul className="divide-y border-y">
-                {g.items.map((l) => (
+                {cart.items.map((l) => (
                   <li key={l.id} className="flex gap-4 py-5">
                     <Link href={`/p/${l.product_slug}`} className="relative aspect-[4/5] w-24 shrink-0 overflow-hidden bg-muted">
                       {l.image_url && <Image src={l.image_url} alt="" fill sizes="96px" className="object-cover" unoptimized />}
                     </Link>
                     <div className="flex min-w-0 flex-1 flex-col gap-1">
                       <div className="flex justify-between gap-3">
-                        <Link href={`/p/${l.product_slug}`} className="display text-lg leading-tight hover:text-emerald">{l.product_title}</Link>
+                        <Link href={`/p/${l.product_slug}`} className="display text-lg leading-tight hover:text-burgundy">{l.product_title}</Link>
                         <span className="font-medium whitespace-nowrap">{money(l.line_total_paise)}</span>
                       </div>
                       {l.variant_title !== "Default" && <p className="text-sm text-muted-foreground">{l.variant_title}</p>}
@@ -62,21 +58,17 @@ export default function CartPage() {
                   </li>
                 ))}
               </ul>
-            </section>
-          ))}
+          </section>
         </div>
         <aside className="h-fit space-y-4 bg-ivory p-6 lg:sticky lg:top-28">
           <h2 className="display text-2xl">Summary</h2>
           <div className="flex justify-between text-sm"><span>Subtotal</span><span>{money(cart.subtotal_paise)}</span></div>
           <p className="text-xs text-muted-foreground">Shipping and discounts are calculated at checkout. Prices include taxes.</p>
-          {cart.groups.length > 1 && (
-            <p className="text-xs text-muted-foreground">Your order includes pieces from {cart.groups.length} artists; each ships separately.</p>
-          )}
           {cart.has_issues && <p className="text-sm text-destructive">Some items need your attention before checkout.</p>}
           <Link href="/checkout" aria-disabled={cart.has_issues} className={buttonVariants({ className: `h-12 w-full rounded-none ${cart.has_issues ? "pointer-events-none opacity-50" : ""}` })}>
             Checkout
           </Link>
-          <Link href="/shop" className="block text-center text-sm text-emerald hover:underline">Continue shopping</Link>
+          <Link href="/shop" className="block text-center text-sm text-burgundy hover:underline">Continue shopping</Link>
         </aside>
       </div>
     </div>

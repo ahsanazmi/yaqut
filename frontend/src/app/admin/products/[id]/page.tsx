@@ -1,10 +1,10 @@
 import { Suspense } from "react";
-import { ProductReview } from "./product-review";
+import { EditProduct } from "./edit-product";
 
-export default function Page() {
+export default function EditProductPage() {
   return (
     <Suspense>
-      <ProductReview />
+      <EditProduct />
     </Suspense>
   );
 }

@@ -1,4 +1,4 @@
-"""Field-level encryption for sensitive values (PAN, bank account numbers, marketplace credentials)."""
+"""Field-level encryption for sensitive values (e.g. provider credentials, bank details)."""
 
 import json
 

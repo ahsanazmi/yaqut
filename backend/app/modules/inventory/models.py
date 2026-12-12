@@ -12,6 +12,7 @@ RESERVATION_STATUSES = ("active", "committed", "released", "expired")
 MOVEMENT_REASONS = (
     "initial",
     "manual_adjust",
+    "stock_count",
     "reserve",
     "release",
     "expire",
@@ -38,7 +39,6 @@ class Inventory(Base):
     on_hand: Mapped[int] = mapped_column(Integer, default=0)
     reserved: Mapped[int] = mapped_column(Integer, default=0)
     low_stock_threshold: Mapped[int] = mapped_column(Integer, default=2)
-    channel_buffer: Mapped[int] = mapped_column(Integer, default=0)  # held back from external channels
     version: Mapped[int] = mapped_column(Integer, default=0)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
@@ -65,7 +65,7 @@ class InventoryReservation(Base):
     )
     quantity: Mapped[int] = mapped_column(Integer)
     channel: Mapped[str] = mapped_column(String(32), default="web")
-    source_type: Mapped[str] = mapped_column(String(32))  # order_item | marketplace_order_item
+    source_type: Mapped[str] = mapped_column(String(32))  # order_item | manual
     source_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
     status: Mapped[str] = mapped_column(String(16), default="active")
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

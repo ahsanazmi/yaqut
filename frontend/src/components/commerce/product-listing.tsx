@@ -124,7 +124,7 @@ export function ProductListing({ category, store }: { category?: string; store?:
         </div>
       </fieldset>
       {activeFilters && (
-        <Button variant="ghost" className="justify-start px-0 text-emerald" onClick={() => setParam({ min: null, max: null, script: null, language: null, type: null, custom: null, instock: null })}>
+        <Button variant="ghost" className="justify-start px-0 text-burgundy" onClick={() => setParam({ min: null, max: null, script: null, language: null, type: null, custom: null, instock: null })}>
           <X /> Clear filters
         </Button>
       )}

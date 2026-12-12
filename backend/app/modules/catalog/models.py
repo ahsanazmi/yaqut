@@ -24,7 +24,8 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.db import Base, Timestamps, UUIDPk, check_in
 
-PRODUCT_STATUSES = ("draft", "pending_review", "active", "rejected", "inactive", "archived")
+PRODUCT_STATUSES = ("draft", "active", "inactive", "archived")
+STOCK_DISPLAY = ("hidden", "in_stock_only", "low_stock", "exact")
 PRODUCT_TYPES = ("physical", "made_to_order", "digital")
 CUSTOM_FIELD_TYPES = ("text", "textarea", "select", "dimensions")
 SCRIPT_STYLES = ("naskh", "thuluth", "diwani", "kufic", "nastaliq", "ruqah", "maghrebi", "modern", "other")
@@ -69,7 +70,7 @@ class Product(UUIDPk, Timestamps, Base):
         CheckConstraint(check_in("product_type", PRODUCT_TYPES), name="product_type"),
         CheckConstraint("tax_rate_bps BETWEEN 0 AND 10000", name="tax_rate"),
         Index("ix_products_listing", "status", "category_id", "published_at"),
-        Index("ix_products_seller_status", "seller_id", "status"),
+        CheckConstraint(check_in("stock_display", STOCK_DISPLAY), name="stock_display"),
         Index("ix_products_search", "search_vector", postgresql_using="gin"),
         Index(
             "ix_products_title_trgm",
@@ -78,7 +79,6 @@ class Product(UUIDPk, Timestamps, Base):
             postgresql_ops={"title": "gin_trgm_ops"},
         ),
     )
-    seller_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("seller_profiles.id", ondelete="RESTRICT"))
     category_id: Mapped[int] = mapped_column(ForeignKey("categories.id", ondelete="RESTRICT"))
     slug: Mapped[str] = mapped_column(CITEXT, unique=True)
     title: Mapped[str] = mapped_column(String(160))
@@ -86,10 +86,15 @@ class Product(UUIDPk, Timestamps, Base):
     description: Mapped[str] = mapped_column(Text, default="")  # sanitized HTML
     product_type: Mapped[str] = mapped_column(String(16), default="physical")
     status: Mapped[str] = mapped_column(String(16), default="draft")
-    moderation_note: Mapped[str | None] = mapped_column(Text)
     script_style: Mapped[str | None] = mapped_column(String(16))
     language: Mapped[str | None] = mapped_column(String(16))
     materials: Mapped[str | None] = mapped_column(String(200))
+    care_instructions: Mapped[str | None] = mapped_column(Text)  # plain text with line breaks
+    shipping_note: Mapped[str | None] = mapped_column(String(300))  # e.g. "Ships framed, insured"
+    # How much stock information customers see on the product page.
+    stock_display: Mapped[str] = mapped_column(String(16), default="low_stock")
+    seo_title: Mapped[str | None] = mapped_column(String(160))
+    seo_description: Mapped[str | None] = mapped_column(String(320))
     hsn_code: Mapped[str | None] = mapped_column(String(8))
     tax_rate_bps: Mapped[int] = mapped_column(Integer, default=0)
     lead_time_days: Mapped[int] = mapped_column(Integer, default=2)
@@ -139,14 +144,13 @@ class ProductVariant(UUIDPk, Timestamps, Base):
 
     __tablename__ = "product_variants"
     __table_args__ = (
-        UniqueConstraint("seller_id", "sku", name="uq_product_variants_seller_sku"),
+        UniqueConstraint("sku", name="uq_product_variants_sku"),
         CheckConstraint("price_paise > 0", name="price_positive"),
         CheckConstraint(
             "compare_at_price_paise IS NULL OR compare_at_price_paise >= price_paise", name="compare_at"
         ),
     )
     product_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("products.id", ondelete="CASCADE"), index=True)
-    seller_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("seller_profiles.id", ondelete="RESTRICT"))
     sku: Mapped[str] = mapped_column(String(64))
     option1: Mapped[str | None] = mapped_column(String(60))
     option2: Mapped[str | None] = mapped_column(String(60))

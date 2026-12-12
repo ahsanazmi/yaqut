@@ -15,7 +15,6 @@ from app.modules.identity.models import User
 from app.modules.platform.models import AuditLog, WebsiteSetting
 from app.modules.platform.service import DEFAULT_SETTINGS, all_settings, audit
 from app.modules.promotions.models import Coupon, CouponRedemption
-from app.modules.sellers.models import SellerStore
 
 router = APIRouter(prefix="/admin", tags=["admin: platform"])
 SettingsManage = Annotated[User, Depends(require_permission("settings:manage"))]
@@ -26,11 +25,6 @@ AuditRead = Annotated[User, Depends(require_permission("audit:read"))]
 # ---------------------------------------------------------------- settings
 
 Paise = Annotated[int, Field(ge=0, le=100_000_000)]
-Bps = Annotated[int, Field(ge=0, le=5000)]
-
-
-class CommissionSettings(BaseModel):
-    default_rate_bps: Bps
 
 
 class ShippingSettings(BaseModel):
@@ -40,8 +34,7 @@ class ShippingSettings(BaseModel):
 
 class TaxSettings(BaseModel):
     prices_include_tax: Literal[True] = True
-    tcs_rate_bps: Annotated[int, Field(ge=0, le=500)]
-    tds_rate_bps: Annotated[int, Field(ge=0, le=500)]
+    gstin: str = Field(default="", max_length=15, description="Leave blank until the GSTIN is verified")
 
 
 class PaymentSettings(BaseModel):
@@ -51,12 +44,6 @@ class PaymentSettings(BaseModel):
 
 class OrderSettings(BaseModel):
     return_window_days: Annotated[int, Field(ge=0, le=60)]
-    auto_cancel_unaccepted_hours: Annotated[int, Field(ge=12, le=240)]
-
-
-class PayoutSettings(BaseModel):
-    schedule: Literal["weekly", "fortnightly", "monthly", "manual"]
-    min_payout_paise: Paise
 
 
 class HomepageSettings(BaseModel):
@@ -70,12 +57,10 @@ class ContactSettings(BaseModel):
 
 
 SETTING_SCHEMAS: dict[str, type[BaseModel]] = {
-    "commission": CommissionSettings,
     "shipping": ShippingSettings,
     "tax": TaxSettings,
     "payments": PaymentSettings,
     "orders": OrderSettings,
-    "payouts": PayoutSettings,
     "homepage": HomepageSettings,
     "contact": ContactSettings,
 }
@@ -124,8 +109,6 @@ async def put_setting(key: str, value: dict, user: SettingsManage, session: DB, 
 class CouponIn(BaseModel):
     code: str = Field(min_length=3, max_length=40, pattern=r"^[A-Za-z0-9_-]+$")
     description: str | None = Field(default=None, max_length=200)
-    owner_type: Literal["platform", "seller"] = "platform"
-    seller_id: uuid.UUID | None = None
     discount_type: Literal["percent", "fixed"]
     value: int = Field(gt=0, description="Basis points for percent (1000 = 10%), paise for fixed")
     max_discount_paise: int | None = Field(default=None, gt=0)
@@ -141,8 +124,6 @@ class CouponIn(BaseModel):
     def check(self):
         if self.discount_type == "percent" and self.value > 10000:
             raise ValueError("A percentage cannot exceed 100%")
-        if self.owner_type == "seller" and not self.seller_id:
-            raise ValueError("Choose the seller who funds this coupon")
         if self.starts_at and self.ends_at and self.ends_at <= self.starts_at:
             raise ValueError("End must be after start")
         return self
@@ -152,15 +133,9 @@ async def _coupon_out(session, c: Coupon) -> dict:
     used = await session.scalar(
         select(func.count()).where(CouponRedemption.coupon_id == c.id, CouponRedemption.status == "confirmed")
     )
-    store = (
-        await session.scalar(select(SellerStore.name).where(SellerStore.seller_id == c.seller_id))
-        if c.seller_id
-        else None
-    )
     return {
         **{k: getattr(c, k) for k in CouponIn.model_fields},
         "id": c.id,
-        "store_name": store,
         "times_used": used or 0,
         "created_at": c.created_at,
     }
@@ -185,8 +160,6 @@ async def create_coupon(data: CouponIn, user: CouponsManage, session: DB, reques
     if await session.scalar(select(Coupon.id).where(Coupon.code == data.code)):
         raise Conflict("This code already exists", code="code_taken")
     c = Coupon(**data.model_dump(), created_by=user.id)
-    if c.owner_type == "platform":
-        c.seller_id = None
     session.add(c)
     await session.flush()
     audit(
@@ -214,8 +187,6 @@ async def update_coupon(
         raise Conflict("This code already exists", code="code_taken")
     for k, v in data.model_dump().items():
         setattr(c, k, v)
-    if c.owner_type == "platform":
-        c.seller_id = None
     audit(
         session,
         actor=user,

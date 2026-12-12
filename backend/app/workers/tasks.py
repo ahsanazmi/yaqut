@@ -39,7 +39,7 @@ def expire_unpaid_orders() -> int:
 
 @celery_app.task(name="inventory.expire_reservations")
 def expire_reservations() -> int:
-    """Safety net for reservations not owned by a pending order (e.g. marketplace holds)."""
+    """Safety net for reservations not owned by a pending order."""
     from app.modules.inventory.service import expire_stale_reservations
 
     async def job(sf) -> int:
@@ -56,40 +56,3 @@ def retry_refunds() -> int:
     from app.modules.payments.service import retry_pending_refunds
 
     return _run(retry_pending_refunds)
-
-
-@celery_app.task(name="orders.auto_cancel_unaccepted")
-def auto_cancel_unaccepted() -> int:
-    from app.modules.orders.fulfilment import auto_cancel_unaccepted as job
-    from app.modules.payments.service import execute_refund
-
-    async def run(sf) -> int:
-        refund_ids = await job(sf)
-        for rid in refund_ids:
-            async with sf() as session:
-                await execute_refund(session, rid)
-                await session.commit()
-        return len(refund_ids)
-
-    return _run(run)
-
-
-@celery_app.task(name="ledger.release_matured_funds")
-def release_matured_funds() -> int:
-    from app.modules.orders.fulfilment import release_matured_funds as job
-
-    return _run(job)
-
-
-@celery_app.task(name="marketplace.run_jobs")
-def run_marketplace_jobs() -> int:
-    from app.modules.marketplace.service import run_due_jobs
-
-    return _run(lambda sf: run_due_jobs(sf, limit=50))
-
-
-@celery_app.task(name="marketplace.schedule_imports")
-def schedule_marketplace_imports() -> int:
-    from app.modules.marketplace.service import schedule_order_imports
-
-    return _run(schedule_order_imports)

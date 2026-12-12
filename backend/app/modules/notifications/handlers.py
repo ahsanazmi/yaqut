@@ -94,7 +94,7 @@ async def send_staff_invite(session: AsyncSession, event: OutboxEvent) -> None:
         title=f"Welcome to the team, {user.full_name}",
         paragraphs=[
             f"{event.payload.get('invited_by') or 'An administrator'} has given you access "
-            "to the marketplace admin panel.",
+            "to the YAQUT admin panel.",
             "Choose a password to activate your account. This link expires in 72 hours.",
         ],
         cta=("Set your password", f"{SITE}/reset-password?token={token}"),

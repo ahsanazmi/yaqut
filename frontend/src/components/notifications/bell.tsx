@@ -44,7 +44,7 @@ export function NotificationBell() {
       >
         <Bell className="size-5" />
         {unread > 0 && (
-          <span className="absolute -top-0.5 -right-0.5 flex size-4 items-center justify-center rounded-full bg-emerald text-[10px] text-paper">
+          <span className="absolute -top-0.5 -right-0.5 flex size-4 items-center justify-center rounded-full bg-burgundy text-[10px] text-paper">
             {unread > 9 ? "9+" : unread}
           </span>
         )}
@@ -53,7 +53,7 @@ export function NotificationBell() {
         <div className="flex items-center justify-between border-b px-4 py-3">
           <span className="text-sm font-medium">Notifications</span>
           {unread > 0 && (
-            <button className="text-xs text-emerald hover:underline" onClick={() => readAll.mutate()}>
+            <button className="text-xs text-burgundy hover:underline" onClick={() => readAll.mutate()}>
               Mark all read
             </button>
           )}

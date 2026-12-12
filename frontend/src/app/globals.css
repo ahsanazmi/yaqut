@@ -15,10 +15,11 @@
   --font-urdu: var(--font-urdu);
   --color-ivory: var(--ivory);
   --color-paper: var(--paper);
-  --color-espresso: var(--espresso);
-  --color-espresso-soft: var(--espresso-soft);
-  --color-emerald: var(--emerald);
-  --color-emerald-soft: var(--emerald-soft);
+  --color-charcoal: var(--charcoal);
+  --color-charcoal-soft: var(--charcoal-soft);
+  --color-burgundy: var(--burgundy);
+  --color-burgundy-soft: var(--burgundy-soft);
+  --color-beige: var(--beige);
   --color-gold: var(--gold);
   --color-gold-soft: var(--gold-soft);
   --color-ink: var(--ink);
@@ -61,21 +62,22 @@
 }
 
 /* ------------------------------------------------------------------
-   Design tokens: "Ivory gallery"
-   Warm ivory surfaces, espresso dark sections, deep emerald primary,
-   restrained gold accents. Thin high-contrast display serif for
-   headings; quiet sans for UI.
+   Design tokens: YAQUT
+   Warm ivory and neutral beige surfaces, charcoal-black dark sections,
+   deep burgundy primary, muted gold accents. Thin high-contrast display
+   serif for headings; quiet sans for UI.
 ------------------------------------------------------------------- */
 :root {
-  --ivory: #f5f2ec;
-  --paper: #fbfaf7;
-  --espresso: #3a2f2a;
-  --espresso-soft: #4a3e37;
-  --emerald: #0f4c3a;
-  --emerald-soft: #1f6b54;
-  --gold: #b08d4f;
-  --gold-soft: #d9c49c;
-  --ink: #1f1a17;
+  --ivory: #f6f0e4;
+  --paper: #fbf8f2;
+  --beige: #e8dcc8;
+  --charcoal: #2b2725;
+  --charcoal-soft: #3a3532;
+  --burgundy: #6e1e2b;
+  --burgundy-soft: #8c3442;
+  --gold: #a8873f;
+  --gold-soft: #dcc9a0;
+  --ink: #1e1a19;
 
   --background: var(--paper);
   --foreground: var(--ink);
@@ -83,31 +85,31 @@
   --card-foreground: var(--ink);
   --popover: #ffffff;
   --popover-foreground: var(--ink);
-  --primary: var(--emerald);
-  --primary-foreground: #fbfaf7;
+  --primary: var(--burgundy);
+  --primary-foreground: #fbf8f2;
   --secondary: var(--ivory);
   --secondary-foreground: var(--ink);
-  --muted: #efebe3;
-  --muted-foreground: #6f655d;
-  --accent: #f0e9db;
-  --accent-foreground: var(--espresso);
+  --muted: #efe7da;
+  --muted-foreground: #6b6058;
+  --accent: #f1e6d6;
+  --accent-foreground: var(--charcoal);
   --destructive: #b3261e;
-  --border: #e4ddd1;
-  --input: #ddd5c8;
+  --border: #e3d9c9;
+  --input: #d9cdbb;
   --ring: var(--gold);
-  --chart-1: #0f4c3a;
-  --chart-2: #b08d4f;
-  --chart-3: #3a2f2a;
-  --chart-4: #6e9c86;
-  --chart-5: #d9c49c;
+  --chart-1: #6e1e2b;
+  --chart-2: #a8873f;
+  --chart-3: #2b2725;
+  --chart-4: #a86b74;
+  --chart-5: #dcc9a0;
   --radius: 0.5rem;
-  --sidebar: #f7f4ee;
+  --sidebar: #f7f2e9;
   --sidebar-foreground: var(--ink);
-  --sidebar-primary: var(--emerald);
-  --sidebar-primary-foreground: #fbfaf7;
-  --sidebar-accent: #efe9de;
-  --sidebar-accent-foreground: var(--espresso);
-  --sidebar-border: #e4ddd1;
+  --sidebar-primary: var(--burgundy);
+  --sidebar-primary-foreground: #fbf8f2;
+  --sidebar-accent: #efe5d6;
+  --sidebar-accent-foreground: var(--charcoal);
+  --sidebar-border: #e3d9c9;
   --sidebar-ring: var(--gold);
 }
 
@@ -170,7 +172,7 @@
 .rich-text p { @apply mb-4; }
 .rich-text ul { @apply mb-4 ml-5 list-disc space-y-1; }
 .rich-text ol { @apply mb-4 ml-5 list-decimal space-y-1; }
-.rich-text a { @apply text-emerald underline underline-offset-2; }
+.rich-text a { @apply text-burgundy underline underline-offset-2; }
 .rich-text strong { @apply font-semibold text-ink; }
 .rich-text blockquote { @apply my-6 border-l-2 border-gold pl-4 italic; }
 .rich-text table { @apply mb-4 w-full border-collapse text-sm; }

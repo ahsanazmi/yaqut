@@ -42,7 +42,7 @@ export default function AdminCustomersPage() {
           rows={list.data.items}
           rowKey={(u) => u.id}
           columns={[
-            { header: "Customer", cell: (u) => <><Link href={`/admin/customers/${u.id}`} className="font-medium hover:text-emerald">{u.full_name ?? u.email}</Link><div className="text-xs text-muted-foreground">{u.email}</div></> },
+            { header: "Customer", cell: (u) => <><Link href={`/admin/customers/${u.id}`} className="font-medium hover:text-burgundy">{u.full_name ?? u.email}</Link><div className="text-xs text-muted-foreground">{u.email}</div></> },
             { header: "Phone", cell: (u) => u.phone ?? "-" },
             { header: "Status", cell: (u) => <><StatusBadge status={u.status} />{!u.email_verified && <div className="mt-1 text-xs text-muted-foreground">Email unverified</div>}</> },
             { header: "Joined", cell: (u) => <span className="text-muted-foreground">{fmtDate(u.created_at)}</span> },

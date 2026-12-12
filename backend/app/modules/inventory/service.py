@@ -1,6 +1,6 @@
 """Centralized inventory: the only code allowed to change stock counters.
 
-Every sales channel (website checkout, imported marketplace orders, returns, manual edits)
+Every stock change (website checkout, cancellations, returns, manual counts and adjustments)
 goes through these functions, so stock can never be oversold by concurrent buyers:
 reservations use a single conditional UPDATE (`available >= qty`) rather than
 read-then-write, and multi-line reservations lock rows in variant-id order to avoid deadlocks.
@@ -83,7 +83,6 @@ async def adjust_stock(
     delta: int | None = None,
     tracking_mode: str | None = None,
     low_stock_threshold: int | None = None,
-    channel_buffer: int | None = None,
     actor_id: uuid.UUID | None = None,
     note: str | None = None,
     reason: str = "manual_adjust",
@@ -95,8 +94,6 @@ async def adjust_stock(
         inv.tracking_mode = tracking_mode
     if low_stock_threshold is not None:
         inv.low_stock_threshold = max(0, low_stock_threshold)
-    if channel_buffer is not None:
-        inv.channel_buffer = max(0, channel_buffer)
     new_on_hand = inv.on_hand
     if set_on_hand is not None:
         new_on_hand = set_on_hand

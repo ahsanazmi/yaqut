@@ -19,7 +19,7 @@ from app.core.errors import Conflict, NotFound, ValidationFailed
 from app.core.logging import get_logger
 from app.modules.identity.models import User
 from app.modules.orders import service as orders
-from app.modules.orders.models import Order, SellerOrder
+from app.modules.orders.models import Order
 from app.modules.payments.models import Payment, Refund, WebhookEvent
 from app.modules.payments.razorpay import RazorpayClient, RazorpayError, sanitize_payment
 from app.modules.platform.service import audit, emit
@@ -169,7 +169,6 @@ async def create_refund(
     amount: int,
     reason: str,
     key: str,
-    seller_order: SellerOrder | None = None,
     actor: User | None = None,
 ) -> Refund:
     """Record a pending refund (idempotent by key). Execute it with `execute_refund` after commit."""
@@ -185,7 +184,6 @@ async def create_refund(
     refund = Refund(
         payment_id=payment.id if payment else None,
         order_id=order.id,
-        seller_order_id=seller_order.id if seller_order else None,
         amount_paise=amount,
         reason=reason[:255],
         status="pending",
@@ -201,8 +199,6 @@ async def create_refund(
         )
     order.refunded_paise += amount
     order.payment_status = "refunded" if order.refunded_paise >= order.total_paise else "partially_refunded"
-    if seller_order is not None:
-        seller_order.refunded_paise += amount
     await session.flush()
     audit(
         session,

@@ -68,7 +68,7 @@ export function ProductReviews({ product }: { product: Product }) {
                 <option value="lowest">Lowest rated</option>
               </NativeSelect>
               <label className="flex items-center gap-2"><input type="checkbox" checked={photos} onChange={(e) => { setPhotos(e.target.checked); setPage(1); }} /> With photos</label>
-              {rating && <button type="button" className="text-emerald underline" onClick={() => setRating(null)}>Clear {rating}-star filter</button>}
+              {rating && <button type="button" className="text-burgundy underline" onClick={() => setRating(null)}>Clear {rating}-star filter</button>}
             </div>
             {!q.data?.items.length ? <p className="text-sm text-muted-foreground">No reviews match.</p> : (
               <ul className="divide-y border-y">
@@ -80,7 +80,7 @@ export function ProductReviews({ product }: { product: Product }) {
                     </div>
                     <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                       {r.author} · {fmtDate(r.created_at)}
-                      {r.verified_purchase && <span className="inline-flex items-center gap-1 text-emerald"><BadgeCheck className="size-3.5" /> Verified purchase</span>}
+                      {r.verified_purchase && <span className="inline-flex items-center gap-1 text-burgundy"><BadgeCheck className="size-3.5" /> Verified purchase</span>}
                     </p>
                     {r.body && <p className="mt-3 text-sm leading-relaxed whitespace-pre-line text-ink/80">{r.body}</p>}
                     {r.images.length > 0 && (
@@ -92,10 +92,10 @@ export function ProductReviews({ product }: { product: Product }) {
                         ))}
                       </div>
                     )}
-                    {r.seller_reply && (
+                    {r.reply && (
                       <div className="mt-4 border-l-2 border-gold pl-4 text-sm">
-                        <p className="eyebrow">Reply from the artist</p>
-                        <p className="mt-1 whitespace-pre-line text-ink/75">{r.seller_reply}</p>
+                        <p className="eyebrow">Reply from YAQUT</p>
+                        <p className="mt-1 whitespace-pre-line text-ink/75">{r.reply}</p>
                       </div>
                     )}
                     <div className="mt-3 flex items-center gap-3 text-xs text-muted-foreground">

@@ -6,7 +6,7 @@ import { Stars } from "@/components/reviews/stars";
 import { fmtDate } from "@/lib/format";
 import type { Review } from "@/lib/social-types";
 
-/** One review as seen from a dashboard (seller or admin), with an action slot. */
+/** One review as seen from the admin, with an action slot. */
 export function ReviewRow({ review: r, actions, imageAction, children }: {
   review: Review;
   actions?: React.ReactNode;
@@ -24,10 +24,9 @@ export function ReviewRow({ review: r, actions, imageAction, children }: {
           </div>
           <p className="mt-1 text-xs text-muted-foreground">
             {r.author ?? "Customer"}
-            {r.verified_purchase && <span className="ml-1 inline-flex items-center gap-0.5 text-emerald"><BadgeCheck className="size-3" /> Verified</span>}
+            {r.verified_purchase && <span className="ml-1 inline-flex items-center gap-0.5 text-burgundy"><BadgeCheck className="size-3" /> Verified</span>}
             {" · "}{fmtDate(r.created_at)}
             {r.product_slug && <> · <Link href={`/p/${r.product_slug}`} className="underline-offset-2 hover:underline">{r.product_title}</Link></>}
-            {r.store_name && <> · {r.store_name}</>}
           </p>
         </div>
         {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
@@ -45,10 +44,10 @@ export function ReviewRow({ review: r, actions, imageAction, children }: {
         </div>
       )}
       {r.status === "hidden" && r.moderation_note && <p className="mt-2 text-xs text-muted-foreground">Moderation note: {r.moderation_note}</p>}
-      {r.seller_reply && (
+      {r.reply && (
         <div className="mt-3 border-l-2 border-gold pl-3 text-sm">
-          <p className="eyebrow">Artist&apos;s reply · {fmtDate(r.seller_replied_at)}</p>
-          <p className="mt-1 whitespace-pre-line text-ink/75">{r.seller_reply}</p>
+          <p className="eyebrow">YAQUT reply · {fmtDate(r.replied_at)}</p>
+          <p className="mt-1 whitespace-pre-line text-ink/75">{r.reply}</p>
         </div>
       )}
       {children}

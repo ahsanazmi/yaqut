@@ -1,8 +1,9 @@
 """Reviews API.
 
-Only buyers whose parcel was delivered can review, one review per product (verified purchase).
-Reviews publish immediately; reports and staff moderation can hide them. Product and store
-rating aggregates are recomputed from published reviews whenever that set changes.
+Only customers whose order was delivered can review, one review per product (verified purchase).
+Reviews publish immediately; reports and staff moderation can hide them. YAQUT can reply
+publicly. Product rating aggregates are recomputed from published reviews whenever that set changes.
+Reviews are never created by staff or seeded: every review comes from a real delivered order.
 """
 
 import re
@@ -22,19 +23,15 @@ from app.core.pagination import PageParams, paginate
 from app.core.storage import delete_public, public_url, upload_public_image
 from app.modules.catalog.models import Product
 from app.modules.identity.models import User
-from app.modules.orders.models import Order, OrderItem, SellerOrder
+from app.modules.orders.models import Order, OrderItem
 from app.modules.platform.service import audit, emit
 from app.modules.reviews.models import REPORT_REASONS, Review, ReviewImage, ReviewReport, ReviewVote
-from app.modules.sellers.models import SellerStore
-from app.modules.sellers.router import ActiveSeller
 
 public_router = APIRouter(tags=["reviews"])
 account_router = APIRouter(prefix="/account/reviews", tags=["reviews"])
-seller_router = APIRouter(prefix="/seller/reviews", tags=["seller: reviews"])
 admin_router = APIRouter(prefix="/admin/reviews", tags=["admin: reviews"])
 Moderator = Annotated[User, Depends(require_permission("reviews:moderate"))]
 
-REVIEWABLE_PARCEL = ("delivered", "completed")
 MAX_IMAGES = 4
 
 
@@ -79,8 +76,8 @@ def review_out(
         "verified_purchase": r.verified_purchase,
         "status": r.status,
         "moderation_note": r.moderation_note,
-        "seller_reply": r.seller_reply,
-        "seller_replied_at": r.seller_replied_at,
+        "reply": r.reply,
+        "replied_at": r.replied_at,
         "helpful_count": r.helpful_count,
         "report_count": r.report_count,
         "images": images,
@@ -95,13 +92,12 @@ async def _render(session, rows: list[tuple[Review, str | None, Product | None]]
     return [review_out(r, imgs.get(r.id, []), _first_name(name), p, **extra) for r, name, p in rows]
 
 
-async def recompute_ratings(session, product_id: uuid.UUID, seller_id: uuid.UUID) -> None:
-    """Rebuild denormalized averages from published reviews (cheap at marketplace scale)."""
-    pub = (Review.status == "published",)
+async def recompute_ratings(session, product_id: uuid.UUID) -> None:
+    """Rebuild the product's denormalized average from its published reviews."""
     avg, n = (
         await session.execute(
             select(func.coalesce(func.avg(Review.rating), 0), func.count()).where(
-                Review.product_id == product_id, *pub
+                Review.product_id == product_id, Review.status == "published"
             )
         )
     ).one()
@@ -109,18 +105,6 @@ async def recompute_ratings(session, product_id: uuid.UUID, seller_id: uuid.UUID
         update(Product)
         .where(Product.id == product_id)
         .values(rating_avg=round(float(avg), 2), rating_count=n)
-    )
-    savg, sn = (
-        await session.execute(
-            select(func.coalesce(func.avg(Review.rating), 0), func.count()).where(
-                Review.seller_id == seller_id, *pub
-            )
-        )
-    ).one()
-    await session.execute(
-        update(SellerStore)
-        .where(SellerStore.seller_id == seller_id)
-        .values(rating_avg=round(float(savg), 2), rating_count=sn)
     )
 
 
@@ -269,17 +253,16 @@ async def eligible(user: CurrentUser, session: DB):
     reviewed = select(Review.product_id).where(Review.customer_id == user.id)
     rows = (
         await session.execute(
-            select(OrderItem, Order.order_number, SellerOrder.delivered_at)
+            select(OrderItem, Order.order_number, Order.delivered_at)
             .join(Order, Order.id == OrderItem.order_id)
-            .join(SellerOrder, SellerOrder.id == OrderItem.seller_order_id)
             .where(
                 Order.customer_id == user.id,
-                SellerOrder.status.in_(REVIEWABLE_PARCEL),
+                Order.delivered_at.is_not(None),
                 OrderItem.product_id.is_not(None),
                 OrderItem.product_id.not_in(reviewed),
                 OrderItem.status != "cancelled",
             )
-            .order_by(SellerOrder.delivered_at.desc().nulls_last())
+            .order_by(Order.delivered_at.desc())
         )
     ).all()
     seen: set[uuid.UUID] = set()
@@ -339,16 +322,15 @@ async def _one(session, r: Review) -> dict:
 async def create_review(data: ReviewIn, user: CurrentUser, session: DB):
     row = (
         await session.execute(
-            select(OrderItem, Order.customer_id, SellerOrder.status, SellerOrder.seller_id)
+            select(OrderItem, Order.customer_id, Order.delivered_at)
             .join(Order, Order.id == OrderItem.order_id)
-            .join(SellerOrder, SellerOrder.id == OrderItem.seller_order_id)
             .where(OrderItem.id == data.order_item_id)
         )
     ).first()
     if row is None or row[1] != user.id:
         raise NotFound("Purchase not found")
-    item, _, parcel_status, seller_id = row
-    if parcel_status not in REVIEWABLE_PARCEL:
+    item, _, delivered_at = row
+    if delivered_at is None or item.status == "cancelled":
         raise ValidationFailed("You can review this piece once it has been delivered", code="not_delivered")
     if item.product_id is None:
         raise ValidationFailed("This product is no longer available")
@@ -360,7 +342,6 @@ async def create_review(data: ReviewIn, user: CurrentUser, session: DB):
         )
     review = Review(
         product_id=item.product_id,
-        seller_id=seller_id,
         customer_id=user.id,
         order_item_id=item.id,
         rating=data.rating,
@@ -373,7 +354,7 @@ async def create_review(data: ReviewIn, user: CurrentUser, session: DB):
     )
     session.add(review)
     await session.flush()
-    await recompute_ratings(session, review.product_id, seller_id)
+    await recompute_ratings(session, review.product_id)
     emit(session, "review.created", "review", review.id, review_id=review.id)
     await session.commit()
     return await _one(session, review)
@@ -384,7 +365,7 @@ async def update_review(review_id: uuid.UUID, data: ReviewUpdateIn, user: Curren
     r = await _mine(session, user, review_id)
     r.rating, r.title, r.body = data.rating, data.title or None, data.body
     await session.flush()
-    await recompute_ratings(session, r.product_id, r.seller_id)
+    await recompute_ratings(session, r.product_id)
     await session.commit()
     return await _one(session, r)
 
@@ -393,10 +374,10 @@ async def update_review(review_id: uuid.UUID, data: ReviewUpdateIn, user: Curren
 async def delete_review(review_id: uuid.UUID, user: CurrentUser, session: DB):
     r = await _mine(session, user, review_id)
     keys = (await session.scalars(select(ReviewImage.storage_key).where(ReviewImage.review_id == r.id))).all()
-    product_id, seller_id = r.product_id, r.seller_id
+    product_id = r.product_id
     await session.delete(r)
     await session.flush()
-    await recompute_ratings(session, product_id, seller_id)
+    await recompute_ratings(session, product_id)
     await session.commit()
     for k in keys:
         await run_in_threadpool(delete_public, k)
@@ -433,91 +414,6 @@ async def delete_image(review_id: uuid.UUID, image_id: uuid.UUID, user: CurrentU
     await run_in_threadpool(delete_public, key)
 
 
-# ---------------------------------------------------------------- seller
-
-
-@seller_router.get("", summary="Reviews of my products")
-async def seller_reviews(
-    seller: ActiveSeller,
-    session: DB,
-    params: PageParams = Depends(),
-    rating: int | None = Query(default=None, ge=1, le=5),
-    unreplied: bool = False,
-):
-    stmt = (
-        select(Review, User.full_name, Product)
-        .join(User, User.id == Review.customer_id)
-        .join(Product, Product.id == Review.product_id)
-        .where(Review.seller_id == seller.id)
-    )
-    if rating:
-        stmt = stmt.where(Review.rating == rating)
-    if unreplied:
-        stmt = stmt.where(Review.seller_reply.is_(None), Review.status == "published")
-    rows, total = await paginate(session, stmt.order_by(Review.created_at.desc()), params, scalars=False)
-    store = await session.scalar(select(SellerStore).where(SellerStore.seller_id == seller.id))
-    dist = dict(
-        (
-            await session.execute(
-                select(Review.rating, func.count())
-                .where(Review.seller_id == seller.id, Review.status == "published")
-                .group_by(Review.rating)
-            )
-        ).all()
-    )
-    awaiting = await session.scalar(
-        select(func.count()).where(
-            Review.seller_id == seller.id, Review.status == "published", Review.seller_reply.is_(None)
-        )
-    )
-    return {
-        "summary": {
-            "average": float(store.rating_avg or 0) if store else 0,
-            "count": store.rating_count if store else 0,
-            "distribution": {str(i): dist.get(i, 0) for i in range(5, 0, -1)},
-            "awaiting_reply": awaiting or 0,
-        },
-        "items": await _render(session, list(rows)),
-        "total": total,
-        "page": params.page,
-        "page_size": params.page_size,
-    }
-
-
-@seller_router.put("/{review_id}/reply", summary="Reply publicly (or edit the reply)")
-async def reply(review_id: uuid.UUID, data: ReplyIn, seller: ActiveSeller, session: DB):
-    r = await session.get(Review, review_id)
-    if r is None or r.seller_id != seller.id:
-        raise NotFound("Review not found")
-    first = r.seller_reply is None
-    r.seller_reply = data.body
-    r.seller_replied_at = datetime.now(UTC)
-    if first:
-        emit(session, "review.replied", "review", r.id, review_id=r.id)
-    await session.commit()
-    return await _one(session, r)
-
-
-@seller_router.delete("/{review_id}/reply", status_code=204)
-async def delete_reply(review_id: uuid.UUID, seller: ActiveSeller, session: DB):
-    r = await session.get(Review, review_id)
-    if r is None or r.seller_id != seller.id:
-        raise NotFound("Review not found")
-    r.seller_reply = None
-    r.seller_replied_at = None
-    await session.commit()
-
-
-@seller_router.post("/{review_id}/report", status_code=201, summary="Ask moderators to look at a review")
-async def seller_report(
-    review_id: uuid.UUID, data: ReportIn, seller: ActiveSeller, user: CurrentUser, session: DB
-):
-    r = await session.get(Review, review_id)
-    if r is None or r.seller_id != seller.id:
-        raise NotFound("Review not found")
-    return await report_review(review_id, data, user, session)
-
-
 # ---------------------------------------------------------------- admin
 
 
@@ -528,6 +424,7 @@ async def admin_reviews(
     params: PageParams = Depends(),
     status: str | None = None,
     reported: bool = False,
+    unreplied: bool = False,
     q: str | None = Query(default=None, max_length=100),
     rating: int | None = Query(default=None, ge=1, le=5),
 ):
@@ -537,10 +434,9 @@ async def admin_reviews(
         .scalar_subquery()
     )
     stmt = (
-        select(Review, User.full_name, Product, open_reports.label("open_reports"), SellerStore.name)
+        select(Review, User.full_name, Product, open_reports.label("open_reports"))
         .join(User, User.id == Review.customer_id)
         .join(Product, Product.id == Review.product_id)
-        .outerjoin(SellerStore, SellerStore.seller_id == Review.seller_id)
     )
     if status:
         stmt = stmt.where(Review.status == status)
@@ -548,6 +444,8 @@ async def admin_reviews(
         stmt = stmt.where(open_reports > 0)
     if rating:
         stmt = stmt.where(Review.rating == rating)
+    if unreplied:
+        stmt = stmt.where(Review.reply.is_(None), Review.status == "published")
     if q:
         stmt = stmt.where(Review.body.ilike(f"%{q}%") | Product.title.ilike(f"%{q}%"))
     stmt = stmt.order_by(case((open_reports > 0, 0), else_=1), Review.created_at.desc())
@@ -575,10 +473,8 @@ async def admin_reviews(
                 }
             )
     items = [
-        review_out(
-            r, imgs.get(r.id, []), name, p, open_reports=n, store_name=store, reports=reports.get(r.id, [])
-        )
-        for r, name, p, n, store in rows
+        review_out(r, imgs.get(r.id, []), name, p, open_reports=n, reports=reports.get(r.id, []))
+        for r, name, p, n in rows
     ]
     return {"items": items, "total": total, "page": params.page, "page_size": params.page_size}
 
@@ -590,7 +486,7 @@ async def _set_status(
     r.status = status
     r.moderation_note = note
     await session.flush()
-    await recompute_ratings(session, r.product_id, r.seller_id)
+    await recompute_ratings(session, r.product_id)
     audit(
         session,
         actor=user,
@@ -627,6 +523,52 @@ async def publish_review(review_id: uuid.UUID, user: Moderator, session: DB, req
     await _set_status(session, r, "published", None, user, request)
     await session.commit()
     return await _one(session, r)
+
+
+@admin_router.put("/{review_id}/reply", summary="Reply publicly as YAQUT (or edit the reply)")
+async def reply(review_id: uuid.UUID, data: ReplyIn, user: Moderator, session: DB, request: Request):
+    r = await session.get(Review, review_id)
+    if r is None:
+        raise NotFound("Review not found")
+    first = r.reply is None
+    before = r.reply
+    r.reply = data.body
+    r.replied_at = datetime.now(UTC)
+    r.replied_by = user.id
+    audit(
+        session,
+        actor=user,
+        action="review.reply",
+        entity_type="review",
+        entity_id=r.id,
+        before={"reply": before},
+        after={"reply": data.body},
+        request=request,
+    )
+    if first:
+        emit(session, "review.replied", "review", r.id, review_id=r.id)
+    await session.commit()
+    return await _one(session, r)
+
+
+@admin_router.delete("/{review_id}/reply", status_code=204)
+async def delete_reply(review_id: uuid.UUID, user: Moderator, session: DB, request: Request):
+    r = await session.get(Review, review_id)
+    if r is None:
+        raise NotFound("Review not found")
+    audit(
+        session,
+        actor=user,
+        action="review.reply_removed",
+        entity_type="review",
+        entity_id=r.id,
+        before={"reply": r.reply},
+        request=request,
+    )
+    r.reply = None
+    r.replied_at = None
+    r.replied_by = None
+    await session.commit()
 
 
 @admin_router.post("/{review_id}/dismiss-reports", summary="Keep the review; close its open reports")

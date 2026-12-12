@@ -35,19 +35,19 @@ export function PageHeader({
 }
 
 const STATUS_STYLES: Record<string, string> = {
-  active: "bg-emerald/10 text-emerald border-emerald/20",
-  approved: "bg-emerald/10 text-emerald border-emerald/20",
-  verified: "bg-emerald/10 text-emerald border-emerald/20",
-  delivered: "bg-emerald/10 text-emerald border-emerald/20",
-  completed: "bg-emerald/10 text-emerald border-emerald/20",
-  paid: "bg-emerald/10 text-emerald border-emerald/20",
-  captured: "bg-emerald/10 text-emerald border-emerald/20",
-  processed: "bg-emerald/10 text-emerald border-emerald/20",
-  published: "bg-emerald/10 text-emerald border-emerald/20",
-  live: "bg-emerald/10 text-emerald border-emerald/20",
-  succeeded: "bg-emerald/10 text-emerald border-emerald/20",
-  connected_sandbox: "bg-emerald/10 text-emerald border-emerald/20",
-  imported: "bg-emerald/10 text-emerald border-emerald/20",
+  active: "bg-burgundy/10 text-burgundy border-burgundy/20",
+  approved: "bg-burgundy/10 text-burgundy border-burgundy/20",
+  verified: "bg-burgundy/10 text-burgundy border-burgundy/20",
+  delivered: "bg-burgundy/10 text-burgundy border-burgundy/20",
+  completed: "bg-burgundy/10 text-burgundy border-burgundy/20",
+  paid: "bg-burgundy/10 text-burgundy border-burgundy/20",
+  captured: "bg-burgundy/10 text-burgundy border-burgundy/20",
+  processed: "bg-burgundy/10 text-burgundy border-burgundy/20",
+  published: "bg-burgundy/10 text-burgundy border-burgundy/20",
+  live: "bg-burgundy/10 text-burgundy border-burgundy/20",
+  succeeded: "bg-burgundy/10 text-burgundy border-burgundy/20",
+  connected_sandbox: "bg-burgundy/10 text-burgundy border-burgundy/20",
+  imported: "bg-burgundy/10 text-burgundy border-burgundy/20",
   acknowledged: "bg-sky-50 text-sky-800 border-sky-200",
   submitted_remote: "bg-sky-50 text-sky-800 border-sky-200",
   pending_credentials: "bg-gold/15 text-[#7a5d26] border-gold/30",
@@ -121,7 +121,7 @@ export function LoadingRows({ rows = 5 }: { rows?: number }) {
 }
 
 export function Spinner({ className }: { className?: string }) {
-  return <Loader2 className={cn("animate-spin text-emerald", className)} aria-label="Loading" />;
+  return <Loader2 className={cn("animate-spin text-burgundy", className)} aria-label="Loading" />;
 }
 
 export function ErrorState({ error, retry }: { error: unknown; retry?: () => void }) {
@@ -244,7 +244,7 @@ export function FilterTabs<T extends string>({
           onClick={() => onChange(o.value)}
           className={cn(
             "rounded-full px-3 py-1 text-sm transition-colors",
-            value === o.value ? "bg-espresso text-paper" : "text-ink/70 hover:bg-muted",
+            value === o.value ? "bg-charcoal text-paper" : "text-ink/70 hover:bg-muted",
           )}
         >
           {o.label}

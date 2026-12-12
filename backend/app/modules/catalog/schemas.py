@@ -8,6 +8,7 @@ from app.modules.catalog.models import (
     LANGUAGES,
     PRODUCT_TYPES,
     SCRIPT_STYLES,
+    STOCK_DISPLAY,
 )
 from app.modules.inventory.models import TRACKING_MODES
 
@@ -39,7 +40,7 @@ class VariantIn(BaseModel):
     length_mm: int | None = Field(default=None, gt=0, le=10_000)
     width_mm: int | None = Field(default=None, gt=0, le=10_000)
     height_mm: int | None = Field(default=None, gt=0, le=10_000)
-    stock: int = Field(default=0, ge=0, le=1_000_000)
+    stock: int = Field(default=0, ge=0, le=1_000_000)  # opening stock for new variants only
     tracking_mode: str = "tracked"
     low_stock_threshold: int = Field(default=2, ge=0, le=10_000)
     is_active: bool = True
@@ -81,10 +82,16 @@ class ProductIn(BaseModel):
     script_style: str | None = None
     language: str | None = None
     materials: str | None = Field(default=None, max_length=200)
+    care_instructions: str | None = Field(default=None, max_length=2000)
+    shipping_note: str | None = Field(default=None, max_length=300)
+    stock_display: str = "low_stock"
+    seo_title: str | None = Field(default=None, max_length=160)
+    seo_description: str | None = Field(default=None, max_length=320)
     hsn_code: str | None = Field(default=None, pattern=r"^[0-9]{4,8}$")
     tax_rate_bps: int = Field(default=0, ge=0, le=2800)
     lead_time_days: int = Field(default=2, ge=0, le=90)
     is_returnable: bool = True
+    is_featured: bool = False
     tags: list[str] = Field(default_factory=list, max_length=15)
     options: list[OptionIn] = Field(default_factory=list, max_length=3)
     variants: list[VariantIn] = Field(min_length=1, max_length=100)
@@ -98,6 +105,8 @@ class ProductIn(BaseModel):
             raise ValueError("Invalid script style")
         if self.language and self.language not in LANGUAGES:
             raise ValueError("Invalid language")
+        if self.stock_display not in STOCK_DISPLAY:
+            raise ValueError("Invalid stock display")
         names = [o.name.lower() for o in self.options]
         if len(set(names)) != len(names):
             raise ValueError("Option names must be unique")
@@ -147,9 +156,10 @@ class VariantOut(BaseModel):
     height_mm: int | None
     is_active: bool
     tracking_mode: str
-    stock: int | None  # on hand (seller view)
+    stock: int | None  # on hand (admin view)
     reserved: int | None = None
-    available: int | None  # None = not stock-limited
+    available: int | None  # admin: exact (None = not stock-limited); public: per stock_display
+    in_stock: bool = True
     low_stock_threshold: int | None = None
 
 
@@ -180,16 +190,6 @@ class CategoryIn(BaseModel):
     seo_description: str | None = Field(default=None, max_length=320)
 
 
-class StoreBrief(BaseModel):
-    id: uuid.UUID
-    slug: str
-    name: str
-    city: str | None
-    logo_url: str | None
-    rating_avg: float
-    rating_count: int
-
-
 class ProductOut(BaseModel):
     id: uuid.UUID
     slug: str
@@ -197,12 +197,16 @@ class ProductOut(BaseModel):
     subtitle: str | None
     description: str
     status: str
-    moderation_note: str | None
     product_type: str
     category: CategoryOut
     script_style: str | None
     language: str | None
     materials: str | None
+    care_instructions: str | None
+    shipping_note: str | None
+    stock_display: str
+    seo_title: str | None
+    seo_description: str | None
     hsn_code: str | None
     tax_rate_bps: int
     lead_time_days: int
@@ -220,7 +224,6 @@ class ProductOut(BaseModel):
     published_at: datetime | None
     created_at: datetime
     updated_at: datetime
-    store: StoreBrief | None = None
 
 
 class ProductCard(BaseModel):
@@ -235,16 +238,10 @@ class ProductCard(BaseModel):
     rating_avg: float
     rating_count: int
     status: str
-    store_name: str | None = None
-    store_slug: str | None = None
     in_stock: bool = True
     is_customizable: bool = False
-    stock_total: int | None = None  # seller list view
+    stock_total: int | None = None  # admin list view
     created_at: datetime
-
-
-class ModerationIn(BaseModel):
-    note: str | None = Field(default=None, max_length=1000)
 
 
 class StockAdjustIn(BaseModel):
@@ -252,8 +249,7 @@ class StockAdjustIn(BaseModel):
     delta: int | None = Field(default=None, ge=-1_000_000, le=1_000_000)
     tracking_mode: str | None = None
     low_stock_threshold: int | None = Field(default=None, ge=0, le=10_000)
-    channel_buffer: int | None = Field(default=None, ge=0, le=10_000)
-    note: str | None = Field(default=None, max_length=255)
+    note: str = Field(min_length=3, max_length=255)  # every manual change needs a reason
 
 
 class ImageOrderIn(BaseModel):

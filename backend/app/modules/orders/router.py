@@ -16,7 +16,7 @@ from app.modules.cart import service as cart_service
 from app.modules.customers.models import Address
 from app.modules.identity.models import User
 from app.modules.orders import fulfilment, service
-from app.modules.orders.models import Order, OrderItem, OrderStatusHistory, ReturnRequest, SellerOrder
+from app.modules.orders.models import Order, OrderItem, OrderStatusHistory, ReturnRequest
 from app.modules.orders.schemas import (
     CancelIn,
     CouponIn,
@@ -27,8 +27,8 @@ from app.modules.orders.schemas import (
     ReturnIn,
     ReturnOut,
     VerifyPaymentIn,
+    item_out,
     return_out,
-    seller_order_out,
     shipment_out,
     summary_out,
 )
@@ -93,7 +93,7 @@ async def place_order(
     user: User = Depends(require_verified_email),
     idempotency_key: str = Header(alias="Idempotency-Key", min_length=8, max_length=100),
 ):
-    """Creates one order split into seller sub-orders and reserves stock.
+    """Creates the order and reserves stock (committed immediately for cash on delivery).
 
     Send a fresh `Idempotency-Key` per checkout attempt; retries with the same key return the
     same order instead of creating a second one. For online payment the response includes
@@ -131,7 +131,7 @@ async def place_order(
     else:
         order = existing
 
-    body: dict = {"order": await _order_out(session, order)}
+    body: dict = {"order": await order_out(session, order)}
     if order.payment_method == "razorpay" and order.status == "pending_payment":
         try:
             body["payment"] = await payments.start_payment(session, order, user)
@@ -160,8 +160,9 @@ async def _my_order(session, user, ref: str, *, lock: bool = False) -> Order:
     return order
 
 
-async def _order_out(session, order: Order, *, history: bool = False) -> OrderOut:
-    await session.refresh(order, ["seller_orders", "items"])
+async def order_out(session, order: Order, *, history: bool = False) -> OrderOut:
+    """Full order view shared by the customer and admin APIs."""
+    await session.refresh(order, ["items"])
     hist = []
     if history:
         rows = (
@@ -172,42 +173,35 @@ async def _order_out(session, order: Order, *, history: bool = False) -> OrderOu
             )
         ).all()
         hist = [HistoryOut.model_validate(r, from_attributes=True) for r in rows]
-    so_ids = [so.id for so in order.seller_orders]
     shipments = (
-        (await session.scalars(select(Shipment).where(Shipment.seller_order_id.in_(so_ids)))).all()
-        if so_ids
-        else []
-    )
+        await session.scalars(
+            select(Shipment).where(Shipment.order_id == order.id).order_by(Shipment.created_at)
+        )
+    ).all()
     returns = (await session.scalars(select(ReturnRequest).where(ReturnRequest.order_id == order.id))).all()
-    window_days = await fulfilment.return_window_days(session)
+    items_by_id = {i.id: i for i in order.items}
+    items = [item_out(i) for i in order.items]
     now = datetime.now(UTC)
-    parcels = []
-    for so in order.seller_orders:
-        out = seller_order_out(so)
-        out.can_cancel = so.status == "awaiting_acceptance"
-        out.shipments = [shipment_out(x) for x in shipments if x.seller_order_id == so.id]
-        items_by_id = {i.id: i for i in so.items}
-        out.returns = [
-            return_out(r, items_by_id.get(r.order_item_id)) for r in returns if r.seller_order_id == so.id
-        ]
-        if so.delivered_at and so.status in ("delivered", "return_requested", "returned"):
-            deadline = so.delivered_at + timedelta(days=window_days)
-            out.return_deadline = deadline
-            if deadline > now:
-                for item_out_ in out.items:
-                    item = items_by_id[item_out_.id]
-                    item_out_.returnable_quantity = await fulfilment.returnable_quantity(session, item)
-        parcels.append(out)
+    deadline = None
+    if order.delivered_at and order.status in fulfilment.DELIVERED_LIKE:
+        deadline = order.delivered_at + timedelta(days=await fulfilment.return_window_days(session))
+        if deadline > now:
+            for io in items:
+                io.returnable_quantity = await fulfilment.returnable_quantity(session, items_by_id[io.id])
     window_open = order.payment_expires_at is None or order.payment_expires_at > now
     return OrderOut(
         **{
             k: getattr(order, k)
             for k in OrderOut.model_fields
-            if k not in ("seller_orders", "history", "can_pay", "can_cancel")
+            if k
+            not in ("items", "shipments", "returns", "history", "can_pay", "can_cancel", "return_deadline")
         },
         can_pay=order.payment_method == "razorpay" and order.status == "pending_payment" and window_open,
-        can_cancel=order.status == "pending_payment",
-        seller_orders=parcels,
+        can_cancel=order.status in ("pending_payment", "confirmed"),
+        return_deadline=deadline,
+        items=items,
+        shipments=[shipment_out(x) for x in shipments],
+        returns=[return_out(r, items_by_id.get(r.order_item_id), order.order_number) for r in returns],
         history=hist,
     )
 
@@ -221,9 +215,9 @@ async def list_orders(
 ):
     stmt = select(Order).where(Order.customer_id == user.id)
     if status == "open":
-        stmt = stmt.where(Order.status.notin_(("delivered", "completed", "cancelled")))
+        stmt = stmt.where(Order.status.notin_(("delivered", "returned", "cancelled")))
     elif status == "completed":
-        stmt = stmt.where(Order.status.in_(("delivered", "completed")))
+        stmt = stmt.where(Order.status.in_(("delivered", "returned")))
     elif status == "cancelled":
         stmt = stmt.where(Order.status == "cancelled")
     rows, total = await paginate(session, stmt.order_by(Order.created_at.desc()), params)
@@ -235,7 +229,7 @@ async def list_orders(
 @orders_router.get("/{ref}", response_model=OrderOut, summary="Order detail by id or order number")
 async def get_order(ref: str, user: CurrentUser, session: DB):
     order = await _my_order(session, user, ref)
-    return await _order_out(session, order, history=True)
+    return await order_out(session, order, history=True)
 
 
 @orders_router.post("/{ref}/pay", summary="Start (or restart) online payment for a pending order")
@@ -276,57 +270,31 @@ async def verify_payment(ref: str, data: VerifyPaymentIn, request: Request, user
     for rid in pending:
         await payments.execute_refund(session, rid)
         await session.commit()
-    return await _order_out(session, order, history=True)
+    return await order_out(session, order, history=True)
 
 
-@orders_router.post(
-    "/{ref}/cancel", response_model=OrderOut, summary="Cancel an order that has not been paid"
-)
+@orders_router.post("/{ref}/cancel", response_model=OrderOut, summary="Cancel an order")
 async def cancel_order(ref: str, user: CurrentUser, session: DB, data: CancelIn | None = None):
+    """Unpaid orders can always be cancelled. Confirmed orders can be cancelled until the team
+    starts processing them; online payments are refunded automatically."""
     order = await _my_order(session, user, ref, lock=True)
-    if order.status != "pending_payment":
+    reason = data.reason if data and data.reason else "Cancelled by customer"
+    refund_ids = []
+    if order.status == "pending_payment":
+        await service.cancel_unpaid(session, order, reason=reason, payment_status="failed")
+    elif order.status == "confirmed":
+        refund = await fulfilment.cancel(session, order, user, role="customer", reason=reason)
+        refund_ids = [refund.id] if refund else []
+    else:
         raise ValidationFailed(
-            "This order can no longer be cancelled here. Contact the seller from the order page.",
+            "We've already started preparing this order. Please contact us and we'll help.",
             code="not_cancellable",
         )
-    await service.cancel_unpaid(
-        session,
-        order,
-        reason=(data.reason if data and data.reason else "Cancelled by customer"),
-        payment_status="failed",
-    )
     await session.commit()
-    return await _order_out(session, order, history=True)
-
-
-async def _execute_refunds(session, refund_ids) -> None:
     for rid in refund_ids:
         await payments.execute_refund(session, rid)
         await session.commit()
-
-
-@orders_router.post(
-    "/{ref}/parcels/{seller_order_id}/cancel",
-    response_model=OrderOut,
-    summary="Cancel one seller's part of a paid order before the seller accepts it",
-)
-async def cancel_parcel(
-    ref: str, seller_order_id: uuid.UUID, user: CurrentUser, session: DB, data: CancelIn | None = None
-):
-    order = await _my_order(session, user, ref)
-    if seller_order_id not in {so.id for so in order.seller_orders}:
-        raise NotFound("Parcel not found")
-    so = await fulfilment.lock_seller_order(session, seller_order_id)
-    if so.status != "awaiting_acceptance":
-        raise ValidationFailed(
-            "The artist has already accepted this parcel. Message them to ask about cancelling.",
-            code="not_cancellable",
-        )
-    reason = data.reason if data and data.reason else "Cancelled by customer"
-    refund = await fulfilment.cancel(session, so, user, role="customer", reason=reason)
-    await session.commit()
-    await _execute_refunds(session, [refund.id] if refund else [])
-    return await _order_out(session, order, history=True)
+    return await order_out(session, order, history=True)
 
 
 @orders_router.post("/{ref}/returns", response_model=ReturnOut, status_code=201, summary="Request a return")
@@ -358,16 +326,15 @@ returns_router = APIRouter(prefix="/account/returns", tags=["orders"])
 @returns_router.get("", response_model=Page[ReturnOut], summary="My return requests")
 async def my_returns(user: CurrentUser, session: DB, params: PageParams = Depends()):
     stmt = (
-        select(ReturnRequest, OrderItem, Order.order_number, SellerOrder.sub_order_number)
+        select(ReturnRequest, OrderItem, Order.order_number)
         .join(OrderItem, OrderItem.id == ReturnRequest.order_item_id)
         .join(Order, Order.id == ReturnRequest.order_id)
-        .join(SellerOrder, SellerOrder.id == ReturnRequest.seller_order_id)
         .where(ReturnRequest.customer_id == user.id)
         .order_by(ReturnRequest.created_at.desc())
     )
     rows, total = await paginate(session, stmt, params, scalars=False)
     return Page(
-        items=[return_out(r, i, num, sub) for r, i, num, sub in rows],
+        items=[return_out(r, i, num) for r, i, num in rows],
         total=total,
         page=params.page,
         page_size=params.page_size,

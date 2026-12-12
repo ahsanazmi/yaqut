@@ -1,4 +1,4 @@
-"""Shipments for seller orders (forward deliveries and customer returns)."""
+"""Parcels for orders (forward deliveries and customer returns)."""
 
 import uuid
 from datetime import datetime
@@ -27,9 +27,7 @@ class Shipment(UUIDPk, Timestamps, Base):
         CheckConstraint(check_in("direction", DIRECTIONS), name="direction"),
         CheckConstraint(check_in("status", SHIPMENT_STATUSES), name="status"),
     )
-    seller_order_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("seller_orders.id", ondelete="CASCADE"), index=True
-    )
+    order_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"), index=True)
     return_request_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("return_requests.id", ondelete="SET NULL")
     )

@@ -1,49 +1,60 @@
-"""Seller fulfilment and returns: the seller-order state machine and its side effects.
+"""Order fulfilment and returns: the order state machine and its side effects.
 
-Every transition is validated against TRANSITIONS, recorded in order_status_history, and keeps
-the parent order status, stock, refunds and the seller ledger consistent in one transaction.
-Refunds are recorded here as pending rows; callers execute them after commit.
+YAQUT's own team fulfils every order. Each transition is validated against TRANSITIONS,
+recorded in order_status_history, and keeps stock, refunds and payment status consistent in
+one transaction. Refunds are recorded here as pending rows; callers execute them after commit.
 """
 
 import uuid
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.errors import Conflict, ValidationFailed
+from app.core.errors import Conflict, NotFound, ValidationFailed
+from app.modules.catalog.models import Product
 from app.modules.identity.models import User
 from app.modules.inventory import service as inventory
-from app.modules.ledger import service as ledger
-from app.modules.orders.models import Order, OrderItem, ReturnRequest, SellerOrder
-from app.modules.orders.service import refresh_order_status, set_seller_order_status
+from app.modules.orders.models import Order, OrderItem, ReturnRequest
+from app.modules.orders.service import set_status
 from app.modules.payments.models import Payment, Refund
 from app.modules.payments.service import create_refund
 from app.modules.platform.service import emit, get_setting
 from app.modules.shipping.models import Shipment
 from app.modules.shipping.providers import ShipmentRequest, get_provider
 
+STAFF = "staff"
 # from_status -> {to_status: roles allowed}
 TRANSITIONS: dict[str, dict[str, set[str]]] = {
-    "awaiting_acceptance": {
-        "accepted": {"seller", "admin"},
-        "rejected": {"seller", "admin"},
-        "cancelled": {"customer", "admin", "system"},
-    },
-    "accepted": {
-        "ready_to_ship": {"seller", "admin"},
-        "shipped": {"seller", "admin"},
-        "cancelled": {"seller", "admin"},
+    "confirmed": {
+        "processing": {STAFF},
+        "packed": {STAFF},
+        "ready_for_dispatch": {STAFF},
+        "shipped": {STAFF},
+        "cancelled": {STAFF, "customer", "system"},
     },
     "processing": {
-        "ready_to_ship": {"seller", "admin"},
-        "shipped": {"seller", "admin"},
-        "cancelled": {"seller", "admin"},
+        "packed": {STAFF},
+        "ready_for_dispatch": {STAFF},
+        "shipped": {STAFF},
+        "cancelled": {STAFF},
     },
-    "ready_to_ship": {"shipped": {"seller", "admin"}, "cancelled": {"seller", "admin"}},
-    "shipped": {"delivered": {"seller", "admin"}},
+    "packed": {"ready_for_dispatch": {STAFF}, "shipped": {STAFF}, "cancelled": {STAFF}},
+    "ready_for_dispatch": {"shipped": {STAFF}, "cancelled": {STAFF}},
+    "shipped": {"out_for_delivery": {STAFF, "system"}, "delivered": {STAFF, "system"}},
+    "out_for_delivery": {"delivered": {STAFF, "system"}},
 }
-
+# Actions the admin UI offers, by target status.
+ACTION_FOR_STATUS = {
+    "processing": "start",
+    "packed": "pack",
+    "ready_for_dispatch": "ready",
+    "shipped": "ship",
+    "out_for_delivery": "out_for_delivery",
+    "delivered": "deliver",
+    "cancelled": "cancel",
+}
+DELIVERED_LIKE = ("delivered", "returned")
 OPEN_RETURN_STATUSES = ("requested", "approved", "received")
 
 
@@ -51,27 +62,29 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def check_transition(so: SellerOrder, to_status: str, role: str) -> None:
-    allowed = TRANSITIONS.get(so.status, {}).get(to_status)
+def check_transition(order: Order, to_status: str, role: str) -> None:
+    allowed = TRANSITIONS.get(order.status, {}).get(to_status)
     if not allowed or role not in allowed:
         raise Conflict(
-            f"Cannot change this order from “{so.status.replace('_', ' ')}” "
+            f"Cannot change this order from “{order.status.replace('_', ' ')}” "
             f"to “{to_status.replace('_', ' ')}”",
             code="invalid_transition",
         )
 
 
-async def lock_seller_order(session: AsyncSession, so_id: uuid.UUID) -> SellerOrder:
-    so = await session.scalar(select(SellerOrder).where(SellerOrder.id == so_id).with_for_update())
-    if so is None:
-        from app.core.errors import NotFound
+def allowed_actions(order: Order) -> list[str]:
+    return [
+        ACTION_FOR_STATUS[to]
+        for to, roles in TRANSITIONS.get(order.status, {}).items()
+        if STAFF in roles and to in ACTION_FOR_STATUS
+    ]
 
+
+async def lock_order(session: AsyncSession, order_id: uuid.UUID) -> Order:
+    order = await session.scalar(select(Order).where(Order.id == order_id).with_for_update())
+    if order is None:
         raise NotFound("Order not found")
-    return so
-
-
-async def _order(session: AsyncSession, so: SellerOrder) -> Order:
-    return await session.scalar(select(Order).where(Order.id == so.order_id).with_for_update())
+    return order
 
 
 async def _captured_payment(session: AsyncSession, order: Order) -> Payment | None:
@@ -87,28 +100,25 @@ async def _captured_payment(session: AsyncSession, order: Order) -> Payment | No
 # ---------------------------------------------------------------- forward flow
 
 
-async def accept(
-    session: AsyncSession, so: SellerOrder, actor: User, role: str = "seller", note: str | None = None
-):
-    check_transition(so, "accepted", role)
-    set_seller_order_status(session, so, "accepted", actor=actor, actor_role=role, note=note)
-    so.accepted_at = _now()
-    if note:
-        so.seller_note = note
-    order = await _order(session, so)
-    refresh_order_status(session, order)
-    emit(session, "seller_order.accepted", "seller_order", so.id, seller_order_id=so.id, order_id=order.id)
-
-
-async def mark_ready(session: AsyncSession, so: SellerOrder, actor: User, role: str = "seller"):
-    check_transition(so, "ready_to_ship", role)
-    set_seller_order_status(session, so, "ready_to_ship", actor=actor, actor_role=role)
-    refresh_order_status(session, await _order(session, so))
+async def advance(
+    session: AsyncSession, order: Order, to_status: str, actor: User, *, note: str | None = None
+) -> None:
+    """Move to processing / packed / ready_for_dispatch."""
+    if to_status not in ("processing", "packed", "ready_for_dispatch"):
+        raise ValidationFailed("Use the ship, deliver or cancel actions for that change")
+    check_transition(order, to_status, STAFF)
+    set_status(session, order, to_status, actor=actor, actor_role=STAFF, note=note)
+    now = _now()
+    if to_status == "processing":
+        order.processing_at = now
+    elif to_status == "packed":
+        order.packed_at = now
+    emit(session, f"order.{to_status}", "order", order.id, order_id=order.id)
 
 
 async def ship(
     session: AsyncSession,
-    so: SellerOrder,
+    order: Order,
     actor: User,
     *,
     carrier: str,
@@ -116,15 +126,14 @@ async def ship(
     tracking_url: str | None,
     weight_grams: int | None,
     provider: str = "manual",
-    role: str = "seller",
 ) -> Shipment:
-    check_transition(so, "shipped", role)
+    check_transition(order, "shipped", STAFF)
     booking = await get_provider(provider).book(
         ShipmentRequest(carrier.strip(), tracking_number.strip(), tracking_url, weight_grams)
     )
     now = _now()
     shipment = Shipment(
-        seller_order_id=so.id,
+        order_id=order.id,
         direction="forward",
         provider=provider,
         carrier=booking.carrier,
@@ -133,106 +142,102 @@ async def ship(
         status="in_transit",
         weight_grams=weight_grams,
         shipped_at=now,
-        events=[{"at": now.isoformat(), "status": "in_transit", "note": f"Shipped via {booking.carrier}"}],
+        events=[{"at": now.isoformat(), "status": "in_transit", "note": f"Dispatched via {booking.carrier}"}],
         created_by=actor.id,
     )
     session.add(shipment)
-    set_seller_order_status(
+    set_status(
         session,
-        so,
+        order,
         "shipped",
         actor=actor,
-        actor_role=role,
+        actor_role=STAFF,
         note=f"{booking.carrier} {booking.tracking_number}",
     )
-    so.shipped_at = now
-    order = await _order(session, so)
-    refresh_order_status(session, order)
-    emit(session, "seller_order.shipped", "seller_order", so.id, seller_order_id=so.id, order_id=order.id)
+    order.shipped_at = now
+    if order.packed_at is None:
+        order.packed_at = now
+    emit(session, "order.shipped", "order", order.id, order_id=order.id)
     return shipment
 
 
-async def mark_delivered(session: AsyncSession, so: SellerOrder, actor: User | None, role: str = "seller"):
-    check_transition(so, "delivered", role)
-    now = _now()
-    set_seller_order_status(session, so, "delivered", actor=actor, actor_role=role)
-    so.delivered_at = now
-    shipment = await session.scalar(
+async def _forward_shipment(session: AsyncSession, order: Order) -> Shipment | None:
+    return await session.scalar(
         select(Shipment)
-        .where(Shipment.seller_order_id == so.id, Shipment.direction == "forward")
+        .where(Shipment.order_id == order.id, Shipment.direction == "forward")
         .order_by(Shipment.created_at.desc())
     )
+
+
+async def mark_out_for_delivery(session: AsyncSession, order: Order, actor: User | None, role: str = STAFF):
+    check_transition(order, "out_for_delivery", role)
+    set_status(session, order, "out_for_delivery", actor=actor, actor_role=role)
+    shipment = await _forward_shipment(session, order)
+    if shipment:
+        shipment.status = "out_for_delivery"
+        shipment.events = [
+            *shipment.events,
+            {
+                "at": _now().isoformat(),
+                "status": "out_for_delivery",
+                "note": "Recorded by YAQUT" if actor else None,
+            },
+        ]
+
+
+async def mark_delivered(session: AsyncSession, order: Order, actor: User | None, role: str = STAFF):
+    check_transition(order, "delivered", role)
+    now = _now()
+    set_status(session, order, "delivered", actor=actor, actor_role=role)
+    order.delivered_at = now
+    shipment = await _forward_shipment(session, order)
     if shipment:
         shipment.status = "delivered"
         shipment.delivered_at = now
-        shipment.events = [*shipment.events, {"at": now.isoformat(), "status": "delivered", "note": None}]
-    order = await _order(session, so)
-    if order.payment_method == "cod":
-        # Cash collected by the courier for this parcel: the seller's sale is now earned.
-        await ledger.mark_accrued(session, so)
-        live = [s for s in order.seller_orders if s.status not in ("cancelled", "rejected")]
-        if all(s.status in ("delivered", "return_requested", "returned", "refunded") for s in live):
-            order.payment_status = "cod_collected"
-    refresh_order_status(session, order)
-    emit(session, "seller_order.delivered", "seller_order", so.id, seller_order_id=so.id, order_id=order.id)
+        shipment.events = [
+            *shipment.events,
+            {"at": now.isoformat(), "status": "delivered", "note": "Recorded by YAQUT" if actor else None},
+        ]
+    if order.payment_method == "cod" and order.payment_status == "cod_pending":
+        order.payment_status = "cod_collected"
+    emit(session, "order.delivered", "order", order.id, order_id=order.id)
 
 
 async def cancel(
-    session: AsyncSession,
-    so: SellerOrder,
-    actor: User | None,
-    *,
-    role: str,
-    reason: str,
-    to_status: str = "cancelled",
+    session: AsyncSession, order: Order, actor: User | None, *, role: str, reason: str
 ) -> Refund | None:
-    """Cancel/reject a seller order before shipping: restock, refund its share, reverse ledger."""
-    check_transition(so, to_status, role)
+    """Cancel a paid/COD order before dispatch: restock and refund what was paid."""
+    check_transition(order, "cancelled", role)
     now = _now()
-    set_seller_order_status(session, so, to_status, actor=actor, actor_role=role, note=reason)
-    so.cancelled_at = now
-    so.cancel_reason = reason[:255]
-    for item in so.items:
+    set_status(session, order, "cancelled", actor=actor, actor_role=role, note=reason)
+    order.cancelled_at = now
+    order.cancel_reason = reason[:255]
+    for item in order.items:
         if item.status == "active" and item.variant_id:
             await inventory.restock(
                 session,
                 item.variant_id,
                 item.quantity,
-                reference_type="seller_order_cancel",
-                reference_id=str(so.id),
+                reference_type="order_cancel",
+                reference_id=str(order.id),
             )
         item.status = "cancelled"
-    await ledger.reverse_seller_order(session, so, actor_id=actor.id if actor else None)
 
-    order = await _order(session, so)
     refund = None
     if order.payment_method == "razorpay":
         payment = await _captured_payment(session, order)
-        amount = so.total_paise - so.refunded_paise
+        amount = order.total_paise - order.refunded_paise
         if payment is not None and amount > 0:
             refund = await create_refund(
                 session,
                 order=order,
                 payment=payment,
                 amount=min(amount, payment.amount_paise - payment.refunded_paise),
-                reason=f"{so.sub_order_number} {to_status}: {reason}"[:255],
-                key=f"so-cancel-{so.id}",
-                seller_order=so,
+                reason=f"{order.order_number} cancelled: {reason}"[:255],
+                key=f"order-cancel-{order.id}",
                 actor=actor,
             )
-    refresh_order_status(session, order)
-    if order.status == "cancelled":
-        order.cancelled_at = now
-        order.cancel_reason = reason[:255]
-    emit(
-        session,
-        f"seller_order.{to_status}",
-        "seller_order",
-        so.id,
-        seller_order_id=so.id,
-        order_id=order.id,
-        reason=reason,
-    )
+    emit(session, "order.cancelled", "order", order.id, order_id=order.id, reason=reason)
     return refund
 
 
@@ -262,14 +267,20 @@ async def request_return(
     reason: str,
     details: str | None,
 ) -> ReturnRequest:
-    so = next(s for s in order.seller_orders if s.id == item.seller_order_id)
-    if so.status not in ("delivered", "return_requested", "returned") or so.delivered_at is None:
+    if order.status not in DELIVERED_LIKE or order.delivered_at is None:
         raise ValidationFailed("Returns can be requested after delivery", code="not_delivered")
     window = await return_window_days(session)
-    if _now() > so.delivered_at + timedelta(days=window):
+    if _now() > order.delivered_at + timedelta(days=window):
         raise ValidationFailed(
-            f"The {window}-day return window for this item has closed", code="return_window_closed"
+            f"The {window}-day return window for this order has closed", code="return_window_closed"
         )
+    if item.product_id and reason not in ("damaged", "wrong_item"):
+        returnable = await session.scalar(select(Product.is_returnable).where(Product.id == item.product_id))
+        if returnable is False:
+            raise ValidationFailed(
+                "This piece can only be returned if it arrived damaged or was the wrong item",
+                code="not_returnable",
+            )
     available = await returnable_quantity(session, item)
     if quantity > available:
         raise ValidationFailed(
@@ -279,10 +290,9 @@ async def request_return(
             code="return_quantity",
         )
     if reason in ("damaged", "wrong_item", "not_as_described") and not (details or "").strip():
-        raise ValidationFailed("Please describe the problem so the artist can help", code="details_required")
+        raise ValidationFailed("Please describe the problem so we can help", code="details_required")
     rr = ReturnRequest(
         order_id=order.id,
-        seller_order_id=so.id,
         order_item_id=item.id,
         customer_id=customer.id,
         quantity=quantity,
@@ -294,7 +304,7 @@ async def request_return(
     session.add(rr)
     item.status = "return_requested"
     await session.flush()
-    emit(session, "return.requested", "return_request", rr.id, return_id=rr.id, seller_order_id=so.id)
+    emit(session, "return.requested", "return_request", rr.id, return_id=rr.id, order_id=order.id)
     return rr
 
 
@@ -304,7 +314,7 @@ async def decide_return(
     if rr.status != "requested":
         raise Conflict("This return has already been handled", code="invalid_transition")
     rr.status = "approved" if approve else "rejected"
-    rr.seller_note = (note or "").strip()[:500] or None
+    rr.staff_note = (note or "").strip()[:500] or None
     rr.decided_at = _now()
     if not approve:
         item = await session.get(OrderItem, rr.order_item_id)
@@ -321,11 +331,10 @@ async def decide_return(
 
 
 async def receive_return(session: AsyncSession, rr: ReturnRequest, actor: User, *, restock: bool) -> Refund:
-    """Seller confirms the parcel came back: restock (optional), refund, debit the seller."""
+    """The parcel came back: restock only if it can be resold, then refund the customer."""
     if rr.status != "approved":
         raise Conflict("Approve the return before marking it received", code="invalid_transition")
-    so = await lock_seller_order(session, rr.seller_order_id)
-    order = await session.scalar(select(Order).where(Order.id == rr.order_id).with_for_update())
+    order = await lock_order(session, rr.order_id)
     item = await session.get(OrderItem, rr.order_item_id)
     rr.status = "received"
     rr.received_at = _now()
@@ -345,88 +354,18 @@ async def receive_return(session: AsyncSession, rr: ReturnRequest, actor: User, 
         amount=amount,
         reason=f"Return of {rr.quantity} × {item.product_title}"[:255],
         key=f"return-{rr.id}",
-        seller_order=so,
         actor=actor,
     )
     rr.refund_id = refund.id
     rr.status = "refunded"
-    await ledger.reverse_return(session, so, item, rr.quantity, rr.id, actor_id=actor.id)
     fully = await session.scalar(
         select(func.coalesce(func.sum(ReturnRequest.quantity), 0)).where(
             ReturnRequest.order_item_id == item.id, ReturnRequest.status == "refunded"
         )
     )
     item.status = "refunded" if int(fully or 0) >= item.quantity else "active"
-    if all(i.status in ("refunded", "cancelled") for i in so.items):
-        set_seller_order_status(
-            session, so, "refunded", actor=actor, actor_role="seller", note="All items returned"
-        )
-    refresh_order_status(session, order)
+    await session.refresh(order, ["items"])
+    if all(i.status in ("refunded", "cancelled") for i in order.items):
+        set_status(session, order, "returned", actor=actor, actor_role=STAFF, note="All items returned")
     emit(session, "return.refunded", "return_request", rr.id, return_id=rr.id, refund_id=refund.id)
     return refund
-
-
-# ---------------------------------------------------------------- scheduled jobs
-
-
-async def auto_cancel_unaccepted(session_factory: async_sessionmaker, limit: int = 100) -> list[uuid.UUID]:
-    """Cancel paid sub-orders a seller never accepted. Returns refund ids to execute."""
-    async with session_factory() as session:
-        hours = int((await get_setting(session, "orders")).get("auto_cancel_unaccepted_hours", 72))
-        cutoff = _now() - timedelta(hours=hours)
-        ids = (
-            await session.scalars(
-                select(SellerOrder.id)
-                .join(Order, Order.id == SellerOrder.order_id)
-                .where(SellerOrder.status == "awaiting_acceptance", Order.placed_at < cutoff)
-                .limit(limit)
-            )
-        ).all()
-    refunds: list[uuid.UUID] = []
-    for so_id in ids:
-        async with session_factory() as session:
-            so = await lock_seller_order(session, so_id)
-            if so.status != "awaiting_acceptance":
-                continue
-            refund = await cancel(
-                session, so, None, role="system", reason=f"Not accepted by the seller within {hours} hours"
-            )
-            await session.commit()
-            if refund:
-                refunds.append(refund.id)
-    return refunds
-
-
-async def release_matured_funds(session_factory: async_sessionmaker, limit: int = 200) -> int:
-    """Move earnings to `available` once the return window has passed with no open returns."""
-    async with session_factory() as session:
-        days = await return_window_days(session)
-        cutoff = _now() - timedelta(days=days)
-        open_returns = (
-            select(ReturnRequest.id)
-            .where(
-                ReturnRequest.seller_order_id == SellerOrder.id,
-                ReturnRequest.status.in_(OPEN_RETURN_STATUSES),
-            )
-            .exists()
-        )
-        ids = (
-            await session.scalars(
-                select(SellerOrder.id)
-                .where(
-                    SellerOrder.delivered_at < cutoff,
-                    SellerOrder.ledger_accrued_at.is_not(None),
-                    SellerOrder.funds_released_at.is_(None),
-                    ~open_returns,
-                )
-                .limit(limit)
-            )
-        ).all()
-    released = 0
-    for so_id in ids:
-        async with session_factory() as session:
-            so = await lock_seller_order(session, so_id)
-            await ledger.release_seller_order_funds(session, so)
-            await session.commit()
-            released += 1
-    return released

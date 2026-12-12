@@ -12,9 +12,9 @@ import { SITE } from "@/lib/site";
 
 const NAV = [
   { href: "/shop", label: "Shop" },
-  { href: "/c/islamic-wall-art", label: "Wall art" },
-  { href: "/c/customized-calligraphy", label: "Custom" },
-  { href: "/artists", label: "Artists" },
+  { href: "/c/quranic-calligraphy", label: "Quranic" },
+  { href: "/c/canvas-artwork", label: "Canvas" },
+  { href: "/c/customised-calligraphy-gifts", label: "Personalised gifts" },
   { href: "/faq", label: "FAQ" },
 ];
 
@@ -66,11 +66,6 @@ export function StoreHeader({ announcement }: { announcement?: string }) {
                 <DropdownMenuItem onClick={() => router.push("/account")}>My account</DropdownMenuItem>
                 <DropdownMenuItem onClick={() => router.push("/account/orders")}>Orders</DropdownMenuItem>
                 <DropdownMenuItem onClick={() => router.push("/wishlist")}>Wishlist</DropdownMenuItem>
-                {me.seller_status && (
-                  <DropdownMenuItem onClick={() => router.push(me.seller_status === "approved" ? "/seller" : "/seller/onboarding")}>
-                    Seller centre
-                  </DropdownMenuItem>
-                )}
                 {me.is_staff && <DropdownMenuItem onClick={() => router.push("/admin")}>Admin</DropdownMenuItem>}
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onClick={() => logout.mutate()}>Sign out</DropdownMenuItem>
@@ -84,7 +79,7 @@ export function StoreHeader({ announcement }: { announcement?: string }) {
           <Link href="/cart" className="relative rounded-full p-2 hover:bg-muted" aria-label={`Cart, ${cart?.item_count ?? 0} items`}>
             <ShoppingBag className="size-5" />
             {!!cart?.item_count && (
-              <span className="absolute top-0.5 right-0.5 flex size-4 items-center justify-center rounded-full bg-emerald text-[10px] text-paper">
+              <span className="absolute top-0.5 right-0.5 flex size-4 items-center justify-center rounded-full bg-burgundy text-[10px] text-paper">
                 {cart.item_count}
               </span>
             )}
@@ -105,9 +100,9 @@ export function StoreHeader({ announcement }: { announcement?: string }) {
             autoFocus
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="Search calligraphy, artists, verses…"
+            placeholder="Search calligraphy, verses, names…"
             aria-label="Search products"
-            className="h-12 w-full border-b border-ink/30 bg-transparent text-lg outline-none placeholder:text-muted-foreground focus:border-emerald"
+            className="h-12 w-full border-b border-ink/30 bg-transparent text-lg outline-none placeholder:text-muted-foreground focus:border-burgundy"
           />
         </form>
       )}
@@ -116,7 +111,7 @@ export function StoreHeader({ announcement }: { announcement?: string }) {
         <SheetContent side="left" className="w-72 bg-paper">
           <SheetTitle className="display px-4 pt-4 text-2xl tracking-[0.3em]">{SITE.name.toUpperCase()}</SheetTitle>
           <nav className="grid gap-1 p-4" aria-label="Mobile">
-            {[...NAV, { href: "/wishlist", label: "Wishlist" }, { href: "/sell", label: "Sell with us" }].map((n) => (
+            {[...NAV, { href: "/wishlist", label: "Wishlist" }].map((n) => (
               <Link key={n.href} href={n.href} onClick={() => setMenu(false)} className="display py-2 text-2xl">
                 {n.label}
               </Link>

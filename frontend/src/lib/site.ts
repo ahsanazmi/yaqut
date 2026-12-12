@@ -1,6 +1,6 @@
-/** Brand settings. "Qalam" is a working name: change it here. */
+/** Brand settings. */
 export const SITE = {
-  name: "Qalam",
-  tagline: "Calligraphy & Islamic Wall Art",
+  name: "YAQUT",
+  tagline: "Calligraphy for the home, from Aligarh",
   url: process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000",
 };

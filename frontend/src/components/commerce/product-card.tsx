@@ -35,7 +35,7 @@ export function ProductCard({ product, className, priority }: { product: Card; c
           <span className="absolute top-3 left-3 bg-paper/90 px-2 py-0.5 text-[11px] tracking-wide uppercase">Sold out</span>
         )}
         {product.in_stock && discount > 0 && (
-          <span className="absolute top-3 left-3 bg-emerald px-2 py-0.5 text-[11px] text-paper">−{discount}%</span>
+          <span className="absolute top-3 left-3 bg-burgundy px-2 py-0.5 text-[11px] text-paper">−{discount}%</span>
         )}
       </Link>
       <button
@@ -45,17 +45,12 @@ export function ProductCard({ product, className, priority }: { product: Card; c
         aria-pressed={saved}
         className="absolute top-3 right-3 rounded-full bg-paper/90 p-2 shadow-sm transition hover:scale-105"
       >
-        <Heart className={cn("size-4", saved ? "fill-emerald text-emerald" : "text-ink/70")} />
+        <Heart className={cn("size-4", saved ? "fill-burgundy text-burgundy" : "text-ink/70")} />
       </button>
       <div className="mt-3 space-y-1">
-        <Link href={`/p/${product.slug}`} className="display line-clamp-1 text-lg leading-tight hover:text-emerald">
+        <Link href={`/p/${product.slug}`} className="display line-clamp-1 text-lg leading-tight hover:text-burgundy">
           {product.title}
         </Link>
-        {product.store_name && (
-          <Link href={`/artists/${product.store_slug}`} className="block text-xs text-muted-foreground hover:text-ink">
-            by {product.store_name}
-          </Link>
-        )}
         <div className="flex items-center gap-2 text-sm">
           <span className="font-medium">{money(product.price_paise)}</span>
           {discount > 0 && <span className="text-xs text-muted-foreground line-through">{money(product.compare_at_price_paise)}</span>}

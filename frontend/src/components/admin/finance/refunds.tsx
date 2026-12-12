@@ -62,7 +62,7 @@ export function RefundsSection({ canIssue }: { canIssue: boolean }) {
           rowKey={(r) => r.id}
           columns={[
             { header: "Created", cell: (r) => <span className="whitespace-nowrap text-muted-foreground">{fmtDateTime(r.created_at)}</span> },
-            { header: "Order", cell: (r) => <Link href={`/admin/orders/${r.order_id}`} className="font-medium hover:text-emerald">{r.order_number}</Link> },
+            { header: "Order", cell: (r) => <Link href={`/admin/orders/${r.order_id}`} className="font-medium hover:text-burgundy">{r.order_number}</Link> },
             { header: "Reason", cell: (r) => <>{r.reason}{r.failure_reason && !r.manual && <div className="text-xs text-destructive">{r.failure_reason}</div>}</> },
             { header: "Status", cell: (r) => <><StatusBadge status={r.status} /><div className="mt-1 text-xs text-muted-foreground">{r.manual ? "Manual" : "Razorpay"}</div></> },
             { header: "Reference", cell: (r) => <span className="font-mono text-xs">{r.provider_refund_id ?? "-"}</span> },

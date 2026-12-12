@@ -54,7 +54,7 @@ export function BannersSection() {
         <div className="grid gap-3 md:grid-cols-2">
           {q.data.map((b) => (
             <article key={b.id} className="overflow-hidden rounded-lg border bg-card">
-              <div className="relative h-32 bg-gradient-to-br from-espresso to-emerald">
+              <div className="relative h-32 bg-gradient-to-br from-charcoal to-burgundy">
                 {b.image_url && <Image src={b.image_url} alt="" fill sizes="50vw" className="object-cover" unoptimized />}
                 <div className="absolute inset-0 flex flex-col justify-end bg-gradient-to-t from-black/60 to-transparent p-3 text-paper">
                   <p className="display text-xl leading-tight">{b.title}</p>

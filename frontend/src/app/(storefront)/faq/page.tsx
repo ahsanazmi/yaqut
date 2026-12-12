@@ -19,7 +19,7 @@ export default async function FaqPage() {
       <h1 className="display mt-3 text-5xl md:text-6xl">Questions, answered</h1>
       {groups.length === 0 ? (
         <p className="mt-10 text-muted-foreground">
-          We are writing our FAQ. In the meantime, see <Link href="/pages/shipping-returns" className="text-emerald underline">shipping & returns</Link>.
+          We are writing our FAQ. In the meantime, see <Link href="/pages/shipping-returns" className="text-burgundy underline">shipping & returns</Link>.
         </p>
       ) : (
         <>

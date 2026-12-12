@@ -1,10 +1,15 @@
 # ruff: noqa: S105, S311, E501  (fixed demo password, non-crypto randomness for artwork, prose strings)
 """Demo data for local testing: `python -m app.cli seed-demo`.
 
-Creates staff, artists, customers, a catalogue with generated artwork, and orders in
-every state, plus reviews, messages, a coupon and CMS content. Everything is written
-through the same services and API endpoints the apps use, so stock, order splitting,
-ledger entries and ratings are consistent.
+Creates YAQUT staff, two customers, a catalogue with generated placeholder artwork, and
+orders in several fulfilment states, plus a support thread, a coupon and CMS content.
+Everything goes through the same services and API endpoints the apps use, so stock,
+order history and notifications are consistent.
+
+Everything it creates is labelled as demo data: SKUs start with DEMO-, tracking numbers
+use a "Demo courier" with no tracking link, and emails use example.com. It writes no
+reviews: reviews must come from real customers, so leave one yourself from a delivered
+demo order.
 
 Refuses to run when ENVIRONMENT=production. Safe to run twice: it stops if the demo
 admin already exists.
@@ -30,7 +35,6 @@ from app.modules.catalog.schemas import ProductIn
 from app.modules.cms.models import CmsPage, Faq
 from app.modules.identity.models import CustomerProfile, Role, User
 from app.modules.promotions.models import Coupon
-from app.modules.sellers.models import SellerProfile, SellerStore
 
 PASSWORD = "Demo1234"
 API = "/api/v1"
@@ -39,12 +43,10 @@ ADMIN_EMAIL = "admin@example.com"
 # ----------------------------------------------------------------- artwork
 
 PALETTES = [
-    ("#F7F1E3", "#0F5132", "#C9A227"),  # ivory, emerald, gold
-    ("#F3EBDD", "#1E3A5F", "#C9A227"),  # parchment, lapis, gold
-    ("#FBF6EC", "#7A1F2B", "#B8892B"),  # cream, garnet, old gold
-    ("#EFE6D2", "#123B33", "#D4AF37"),  # sand, deep teal, gold
-    ("#F8F3E8", "#2B2B2B", "#B08D57"),  # ivory, ink, bronze
-    ("#F1E9DA", "#4B2E83", "#C9A227"),  # parchment, indigo, gold
+    ("#F7F1E6", "#6E1E2B", "#B8964E"),  # warm ivory, deep burgundy, muted gold
+    ("#EFE6D6", "#2A2626", "#B8964E"),  # neutral beige, charcoal, muted gold
+    ("#FBF7EF", "#5A1823", "#C4A465"),  # ivory, dark burgundy, light gold
+    ("#E8DCC8", "#3A2F2A", "#A8843F"),  # sand, warm charcoal, old gold
 ]
 
 
@@ -107,60 +109,20 @@ def artwork(seed: int, size=(1200, 1500)) -> bytes:
     return buf.getvalue()
 
 
-def logo(seed: int) -> bytes:
-    bg, ink, gold = PALETTES[seed % len(PALETTES)]
-    img = Image.new("RGB", (400, 400), ink)
-    d = ImageDraw.Draw(img)
-    d.polygon(_star(200, 200, 170, 90), outline=gold, width=8)
-    d.ellipse([160, 160, 240, 240], fill=bg)
-    buf = io.BytesIO()
-    img.save(buf, "PNG")
-    return buf.getvalue()
-
-
-def banner(seed: int) -> bytes:
-    bg, ink, gold = PALETTES[seed % len(PALETTES)]
-    img = Image.new("RGB", (1600, 400), ink)
-    d = ImageDraw.Draw(img)
-    for x in range(-40, 1700, 120):
-        for y in range(-40, 460, 120):
-            d.polygon(_star(x, y, 46, 22), outline=gold, width=2)
-    buf = io.BytesIO()
-    img.save(buf, "PNG")
-    return buf.getvalue()
-
-
 # ----------------------------------------------------------------- data
 
-SELLERS = [
-    {
-        "email": "noor@example.com",
-        "name": "Noor Fatima",
-        "store": ("noor-calligraphy-studio", "Noor Calligraphy Studio", "Hyderabad"),
-        "tagline": "Thuluth and Naskh in gold leaf, written by hand in Hyderabad",
-        "description": "Noor trained under a master khattat in Istanbul and has written Quranic verses for "
-        "homes and masjids across India for twelve years. Every piece is drafted with a qalam, "
-        "illuminated with 24k gold leaf and signed.",
-    },
-    {
-        "email": "zaid@example.com",
-        "name": "Zaid Rahman",
-        "store": ("zaid-khattat-atelier", "Zaid Khattat Atelier", "Lucknow"),
-        "tagline": "Nastaliq poetry and carved wood from Lucknow",
-        "description": "A small family atelier carrying on Lucknow's Nastaliq tradition: Urdu couplets, names "
-        "and duas on handmade paper, plus CNC-cut and hand-finished sheesham panels.",
-    },
+STAFF = [
+    ("admin@example.com", "Demo Owner", "super_admin"),
+    ("support@example.com", "Demo Support", "support"),
+    ("catalogue@example.com", "Demo Catalogue", "catalog_manager"),
 ]
-
-PENDING_SELLER = {"email": "hamza@example.com", "name": "Hamza Siddiqui", "legal": "Hamza Siddiqui"}
 CUSTOMERS = [("ayesha@example.com", "Ayesha Khan"), ("imran@example.com", "Imran Ali")]
 
 SIZES = {"name": "Size", "values": ["12 × 16 in", "18 × 24 in"]}
 
 
-def _p(seller, cat, title, subtitle, desc, price, stock, script, lang, materials, **kw):
+def _p(cat, title, subtitle, desc, price, stock, script, lang, materials, **kw):
     return dict(
-        seller=seller,
         cat=cat,
         title=title,
         subtitle=subtitle,
@@ -176,7 +138,6 @@ def _p(seller, cat, title, subtitle, desc, price, stock, script, lang, materials
 
 PRODUCTS = [
     _p(
-        0,
         "quranic-calligraphy",
         "Ayat al-Kursi in Gold Leaf Thuluth",
         "آية الكرسي",
@@ -191,7 +152,6 @@ PRODUCTS = [
         sizes=True,
     ),
     _p(
-        0,
         "islamic-calligraphy",
         "Bismillah Roundel, Emerald and Gold",
         "بسم الله الرحمن الرحيم",
@@ -205,8 +165,7 @@ PRODUCTS = [
         featured=True,
     ),
     _p(
-        0,
-        "canvas-calligraphy",
+        "canvas-artwork",
         "Surah Al-Ikhlas on Stretched Canvas",
         "سورة الإخلاص",
         "Surah Al-Ikhlas in flowing Naskh with geometric borders, painted with acrylic and metallic leaf on "
@@ -219,8 +178,7 @@ PRODUCTS = [
         sizes=True,
     ),
     _p(
-        0,
-        "handmade-calligraphy",
+        "urdu-calligraphy",
         "Original: Allah in Diwani Jali (one of a kind)",
         "الله",
         "A single original study of the Name in Diwani Jali, ink and gold on marbled (ebru) paper made in "
@@ -233,8 +191,7 @@ PRODUCTS = [
         featured=True,
     ),
     _p(
-        0,
-        "islamic-wall-art",
+        "canvas-artwork",
         "Kufic Square: The 99 Names Grid",
         "أسماء الله الحسنى",
         "Square Kufic composition weaving the Names into an interlocking maze. Screen-printed in gold on deep "
@@ -246,8 +203,7 @@ PRODUCTS = [
         "Linen board, gold screen ink",
     ),
     _p(
-        0,
-        "calligraphy-frames",
+        "islamic-calligraphy",
         "Mashallah Mini Frame, Set of Two",
         "ما شاء الله",
         "Two small framed pieces in Ruq'ah, perfect for gifting at a new home or a new baby. Brass-finish "
@@ -259,7 +215,6 @@ PRODUCTS = [
         "Paper, brass-finish frame, glass",
     ),
     _p(
-        1,
         "urdu-calligraphy",
         "Ghalib Couplet in Nastaliq",
         "ہزاروں خواہشیں ایسی کہ ہر خواہش پہ دم نکلے",
@@ -273,7 +228,6 @@ PRODUCTS = [
         featured=True,
     ),
     _p(
-        1,
         "wooden-calligraphy",
         "Ayatul Kursi Carved Sheesham Panel",
         "آية الكرسي",
@@ -287,8 +241,7 @@ PRODUCTS = [
         sizes=True,
     ),
     _p(
-        1,
-        "customized-calligraphy",
+        "customised-calligraphy-gifts",
         "Your Name in Nastaliq (made to order)",
         "آپ کا نام",
         "Send us a name or a short phrase in Urdu, Arabic or English and we will write it in Nastaliq on "
@@ -302,8 +255,7 @@ PRODUCTS = [
         product_type="made_to_order",
     ),
     _p(
-        1,
-        "calligraphy-boards",
+        "arabic-calligraphy",
         "Rabbi Zidni Ilma Study Board",
         "رَبِّ زِدْنِي عِلْمًا",
         '"My Lord, increase me in knowledge." A lightweight acrylic-faced board for a study desk or '
@@ -315,7 +267,6 @@ PRODUCTS = [
         "Acrylic, printed paper, MDF",
     ),
     _p(
-        1,
         "arabic-calligraphy",
         "Diwani Wa Huwa Ma'akum Print",
         "وهو معكم أين ما كنتم",
@@ -328,8 +279,7 @@ PRODUCTS = [
         "Hahnemühle cotton rag paper",
     ),
     _p(
-        1,
-        "islamic-wall-art",
+        "canvas-artwork",
         "Lucknow Arch Triptych",
         "",
         "Three tall panels echoing the arches of the Bara Imambara, with Nastaliq bands of Surah Al-Fatiha "
@@ -345,48 +295,52 @@ PRODUCTS = [
 FAQS = [
     (
         "Orders",
-        "How is my order shipped if I buy from two artists?",
-        "Each artist packs and ships their own pieces, so you may receive more than one parcel. You can "
-        "track every parcel separately from My orders.",
+        "When will my order ship?",
+        "Ready pieces are packed and dispatched within the time shown on the product page. Personalised "
+        "pieces take longer and say so before you order. You get an email with the tracking number when "
+        "your order ships.",
     ),
     (
         "Orders",
         "Can I pay cash on delivery?",
-        "Yes, on orders up to ₹15,000. Larger orders are paid online through Razorpay.",
+        "Yes, on orders up to the limit shown at checkout. Larger orders are paid online.",
     ),
     (
         "Returns",
         "What if my piece arrives damaged?",
-        "Open the order within the return window and request a return with photos. The artist responds "
-        "within two working days and you are refunded once the piece is back.",
+        "Request a return from your order page within the return window and add photos. We will arrange "
+        "a replacement or a refund once we have checked the claim.",
     ),
     (
         "Custom work",
         "How do personalised pieces work?",
-        "Enter the name or verse on the product page. The artist may message you with a draft before "
-        "finishing. Personalised pieces cannot be returned unless they arrive damaged.",
+        "Enter the name or verse on the product page. Personalised pieces cannot be returned unless they "
+        "arrive damaged or incorrect.",
     ),
 ]
 
+# Placeholder policy text. Square-bracketed fields are for the owner to complete with verified
+# business details; nothing here is a real address, phone number or registration.
 PAGES = [
     (
         "shipping-policy",
         "Shipping policy",
-        "<p>Artists dispatch ready pieces within their stated lead time, usually 2–5 days. Made-to-order "
-        "pieces take longer and say so on the product page.</p><p>Every parcel is tracked; you get an email "
-        "when it ships.</p>",
+        "<p>[DEMO TEXT: the owner must review this page before launch.]</p><p>Ready pieces are "
+        "dispatched within [X] working days from [DISPATCH CITY]. Personalised pieces take [Y] working "
+        "days. Every order is shipped with a tracking number.</p>",
     ),
     (
         "returns-policy",
         "Returns & refunds",
-        "<p>Most pieces can be returned within 7 days of delivery. Personalised and one-of-a-kind items are "
-        "returnable only if damaged in transit.</p><p>Refunds go back to the original payment method.</p>",
+        "<p>[DEMO TEXT: the owner must review this page before launch.]</p><p>Most pieces can be "
+        "returned within [N] days of delivery. Personalised pieces are returnable only if they arrive "
+        "damaged or incorrect. Refunds go back to the original payment method.</p>",
     ),
     (
         "about",
-        "About us",
-        "<p>We bring together independent calligraphers from across India and give them a fair, simple "
-        "place to sell their work.</p>",
+        "About YAQUT",
+        "<p>[DEMO TEXT: the owner must review this page before launch.]</p><p>YAQUT makes and sells "
+        "calligraphy for the home from Aligarh. [BRAND STORY TO BE WRITTEN BY THE OWNER.]</p>",
     ),
 ]
 
@@ -441,79 +395,18 @@ async def seed_demo() -> None:
             raise SystemExit("Demo data already exists (admin@example.com). Nothing to do.")
 
     ensure_buckets()
-    print("Creating users, stores and products…")
+    print("Creating users and products…")
     async with SessionLocal() as s:
-        admin = await make_user(s, ADMIN_EMAIL, "Demo Admin", "super_admin")
-        await make_user(s, "support@example.com", "Sana Support", "support")
-        sellers: list[SellerProfile] = []
-        for i, spec in enumerate(SELLERS):
-            u = await make_user(s, spec["email"], spec["name"], "customer", "seller")
-            sp = SellerProfile(
-                user_id=u.id,
-                legal_name=spec["name"],
-                contact_phone=f"98765{43210 + i}",
-                pan_last4="234F",
-                status="approved",
-                address={
-                    "line1": "Studio 4, Old City",
-                    "city": spec["store"][2],
-                    "state": "Telangana" if i == 0 else "Uttar Pradesh",
-                    "postal_code": "500002" if i == 0 else "226003",
-                },
-                submitted_at=datetime.now(UTC),
-                approved_at=datetime.now(UTC),
-                approved_by=admin.id,
-            )
-            s.add(sp)
-            await s.flush()
-            slug, name, city = spec["store"]
-            s.add(
-                SellerStore(
-                    seller_id=sp.id,
-                    slug=slug,
-                    name=name,
-                    city=city,
-                    tagline=spec["tagline"],
-                    description=spec["description"],
-                    logo_key=upload_public_image(logo(i), "stores").key,
-                    banner_key=upload_public_image(banner(i + 2), "stores").key,
-                    policies={
-                        "shipping": "Dispatched in 3–5 days, insured courier.",
-                        "returns": "7-day returns on ready pieces.",
-                    },
-                )
-            )
-            sellers.append(sp)
-
-        pu = await make_user(s, PENDING_SELLER["email"], PENDING_SELLER["name"], "customer")
-        pending = SellerProfile(
-            user_id=pu.id,
-            legal_name=PENDING_SELLER["legal"],
-            contact_phone="9123456780",
-            pan_last4="567K",
-            status="submitted",
-            submitted_at=datetime.now(UTC),
-            address={
-                "line1": "22 Park Street",
-                "city": "Kolkata",
-                "state": "West Bengal",
-                "postal_code": "700016",
-            },
-        )
-        s.add(pending)
-        await s.flush()
-        s.add(
-            SellerStore(seller_id=pending.id, slug="hamza-ink-house", name="Hamza Ink House", city="Kolkata")
-        )
-
+        staff = {}
+        for email, name, role in STAFF:
+            staff[role] = await make_user(s, email, name, role)
+        admin = staff["super_admin"]
         for email, name in CUSTOMERS:
             await make_user(s, email, name, "customer")
 
         cats = {c.slug: c.id for c in (await s.scalars(select(Category))).all()}
         products = []
         for n, spec in enumerate(PRODUCTS):
-            seller = sellers[spec["seller"]]
-            prefix = "NCS" if spec["seller"] == 0 else "ZKA"
             base = dict(
                 weight_grams=1800,
                 length_mm=500,
@@ -525,13 +418,10 @@ async def seed_demo() -> None:
             if spec.get("sizes"):
                 variants = [
                     dict(
-                        sku=f"{prefix}-{n:02d}-S",
-                        option1=SIZES["values"][0],
-                        price_paise=spec["price"],
-                        **base,
+                        sku=f"DEMO-{n:02d}-S", option1=SIZES["values"][0], price_paise=spec["price"], **base
                     ),
                     dict(
-                        sku=f"{prefix}-{n:02d}-L",
+                        sku=f"DEMO-{n:02d}-L",
                         option1=SIZES["values"][1],
                         price_paise=int(spec["price"] * 1.45),
                         **{**base, "weight_grams": 2600},
@@ -540,7 +430,7 @@ async def seed_demo() -> None:
             else:
                 variants = [
                     dict(
-                        sku=f"{prefix}-{n:02d}",
+                        sku=f"DEMO-{n:02d}",
                         price_paise=spec["price"],
                         compare_at_price_paise=int(spec["price"] * 1.2) if n % 4 == 1 else None,
                         **base,
@@ -549,31 +439,28 @@ async def seed_demo() -> None:
             data = ProductIn(
                 title=spec["title"],
                 subtitle=spec["subtitle"] or None,
-                description=f"<p>{spec['desc']}</p>",
+                description=f"<p>{spec['desc']}</p><p><em>Demo product for testing.</em></p>",
                 category_id=cats[spec["cat"]],
                 product_type=spec.get("product_type", "physical"),
                 script_style=spec["script"],
                 language=spec["lang"],
                 materials=spec["materials"],
+                care_instructions="Dust gently with a soft dry cloth. Keep away from damp walls and direct sun.",
+                shipping_note="Packed in bubble wrap and a rigid carton.",
                 hsn_code="4911",
                 tax_rate_bps=1200,
                 lead_time_days=10 if spec.get("custom") else 3,
-                tags=["gift", spec["script"], spec["lang"]],
+                tags=["demo", spec["script"], spec["lang"]],
                 options=[SIZES] if spec.get("sizes") else [],
                 variants=variants,
+                is_featured=bool(spec.get("featured")),
                 custom_fields=[
-                    dict(
-                        label="Name or phrase to write",
-                        field_type="text",
-                        required=True,
-                        max_length=60,
-                        rtl=False,
-                    )
+                    dict(label="Name or phrase to write", field_type="text", required=True, max_length=60)
                 ]
                 if spec.get("custom")
                 else [],
             )
-            p = await catalog.create_product(s, seller, data, seller.user_id)
+            p = await catalog.create_product(s, data, admin.id)
             for k in range(2):
                 obj = upload_public_image(artwork(n * 7 + k * 3 + 1), f"products/{p.id}")
                 p.images.append(
@@ -586,21 +473,20 @@ async def seed_demo() -> None:
                     )
                 )
             await s.flush()
-            await catalog.submit_for_review(p)
-            catalog.approve(p)
-            p.is_featured = bool(spec.get("featured"))
+            catalog.publish(p)
             products.append(p)
 
-        # one product left in the moderation queue
+        # one unpublished draft, to show the draft state in the admin
         draft = ProductIn(
             title="Shahada Panel in Square Kufic",
-            description="<p>The Shahada in square Kufic, laser-engraved on brass and set in teak.</p>",
-            category_id=cats["islamic-wall-art"],
+            description="<p>The Shahada in square Kufic, engraved on brass and set in teak.</p>"
+            "<p><em>Demo product for testing.</em></p>",
+            category_id=cats["wooden-calligraphy"],
             script_style="kufic",
             language="arabic",
             variants=[
                 dict(
-                    sku="ZKA-90",
+                    sku="DEMO-90",
                     price_paise=380000,
                     stock=3,
                     weight_grams=2000,
@@ -610,17 +496,12 @@ async def seed_demo() -> None:
                 )
             ],
         )
-        dp = await catalog.create_product(s, sellers[1], draft, sellers[1].user_id)
-        obj = upload_public_image(artwork(99), f"products/{dp.id}")
-        dp.images.append(ProductImage(storage_key=obj.key, width=obj.width, height=obj.height, sort_order=0))
-        await s.flush()
-        await catalog.submit_for_review(dp)
+        await catalog.create_product(s, draft, admin.id)
 
         s.add(
             Coupon(
                 code="WELCOME10",
-                description="10% off your first order (max ₹500)",
-                owner_type="platform",
+                description="DEMO: 10% off your first order (max ₹500)",
                 discount_type="percent",
                 value=1000,
                 max_discount_paise=50000,
@@ -639,8 +520,8 @@ async def seed_demo() -> None:
         product_ids = {p.title: p.id for p in products}
 
     print("Placing orders and moving them through fulfilment…")
-    noor = await login(app, SELLERS[0]["email"])
-    zaid = await login(app, SELLERS[1]["email"])
+    team = await login(app, "support@example.com")
+    tracking = iter(range(1, 100))
 
     async def buyer(email, name, city, state, pin):
         c = await login(app, email)
@@ -650,7 +531,7 @@ async def seed_demo() -> None:
                 json={
                     "full_name": name,
                     "phone": "9876501234",
-                    "line1": "12 Charminar Road",
+                    "line1": "12 Demo Street",
                     "city": city,
                     "state": state,
                     "postal_code": pin,
@@ -670,118 +551,63 @@ async def seed_demo() -> None:
         )
         return r.json()["order"]
 
-    async def advance(so, to: str):
-        sc = noor if so["items"][0]["sku"].startswith("NCS") else zaid
-        await sc.post(f"{API}/seller/orders/{so['id']}/accept", json={})
-        if to in ("shipped", "delivered"):
-            await sc.post(
-                f"{API}/seller/orders/{so['id']}/ship",
-                json={"carrier": "Delhivery", "tracking_number": f"DL{random.randint(10**9, 10**10)}"},
-            )
+    async def advance(o, to: str):
+        base = f"{API}/admin/orders/{o['id']}"
+        for step in ("processing", "packed", "ready_for_dispatch"):
+            await team.post(f"{base}/advance", json={"status": step})
+            if step == to:
+                return
+        await team.post(
+            f"{base}/ship", json={"carrier": "Demo courier", "tracking_number": f"DEMO-{next(tracking):04d}"}
+        )
         if to == "delivered":
-            await sc.post(f"{API}/seller/orders/{so['id']}/deliver")
+            await team.post(f"{base}/deliver")
 
-    ayesha, a_addr = await buyer(*CUSTOMERS[0], "Hyderabad", "Telangana", "500002")
+    ayesha, a_addr = await buyer(*CUSTOMERS[0], "Aligarh", "Uttar Pradesh", "202001")
     imran, i_addr = await buyer(*CUSTOMERS[1], "Lucknow", "Uttar Pradesh", "226001")
 
-    # Ayesha: a two-artist order, delivered (split into two parcels) → reviews
-    o1 = await order(ayesha, a_addr, ["Bismillah Roundel, Emerald and Gold", "Ghalib Couplet in Nastaliq"])
-    for so in o1["seller_orders"]:
-        await advance(so, "delivered")
-    # Ayesha: shipped, and a brand-new one the seller still has to accept
-    o2 = await order(ayesha, a_addr, ["Kufic Square: The 99 Names Grid"])
-    await advance(o2["seller_orders"][0], "shipped")
-    await order(ayesha, a_addr, ["Rabbi Zidni Ilma Study Board"])
-    # Imran: delivered (left unreviewed so you can write one), accepted, and new
-    o4 = await order(imran, i_addr, ["Mashallah Mini Frame, Set of Two", "Diwani Wa Huwa Ma'akum Print"])
-    for so in o4["seller_orders"]:
-        await advance(so, "delivered")
-    o5 = await order(imran, i_addr, ["Surah Al-Ikhlas on Stretched Canvas"])
-    await advance(o5["seller_orders"][0], "accepted")
-    await order(imran, i_addr, ["Ayatul Kursi Carved Sheesham Panel"])
+    # Cash-on-delivery orders (no online payment without Razorpay test keys), each within the
+    # default ₹3,000 COD limit.
+    o1 = await order(ayesha, a_addr, ["Mashallah Mini Frame, Set of Two", "Diwani Wa Huwa Ma'akum Print"])
+    await advance(o1, "delivered")
+    o2 = await order(ayesha, a_addr, ["Ghalib Couplet in Nastaliq"])
+    await advance(o2, "shipped")
+    await order(ayesha, a_addr, ["Rabbi Zidni Ilma Study Board"])  # new: waiting in "To process"
+    o4 = await order(imran, i_addr, ["Kufic Square: The 99 Names Grid"])
+    await advance(o4, "delivered")
+    o5 = await order(imran, i_addr, ["Diwani Wa Huwa Ma'akum Print"])
+    await advance(o5, "packed")
 
-    print("Adding reviews, replies and messages…")
-    items = {
-        i["product_title"]: i["order_item_id"]
-        for i in (await ayesha.get(f"{API}/account/reviews/eligible")).json()
-    }
-    r1 = (
-        await ayesha.post(
-            f"{API}/account/reviews",
-            json={
-                "order_item_id": items["Bismillah Roundel, Emerald and Gold"],
-                "rating": 5,
-                "title": "Even better in person",
-                "body": "The gold outlines catch the light beautifully and it arrived wrapped like a gift. "
-                "Hangs in our entrance now.",
-            },
-        )
-    ).json()
-    await ayesha.post(
-        f"{API}/account/reviews/{r1['id']}/images",
-        files={"file": ("photo.png", artwork(4242, (900, 900)), "image/png")},
-    )
-    r2 = (
-        await ayesha.post(
-            f"{API}/account/reviews",
-            json={
-                "order_item_id": items["Ghalib Couplet in Nastaliq"],
-                "rating": 4,
-                "title": "Lovely hand, slow dispatch",
-                "body": "The Nastaliq is graceful and the paper feels wonderful. It took a week longer than "
-                "I expected to ship.",
-            },
-        )
-    ).json()
-    await noor.put(
-        f"{API}/seller/reviews/{r1['id']}/reply",
-        json={"body": "JazakAllah khair, Ayesha! So happy it found a place by your door."},
-    )
-    await imran.post(f"{API}/reviews/{r2['id']}/helpful")
-    await imran.post(
-        f"{API}/reviews/{r2['id']}/report",
-        json={"reason": "other", "details": "Demo report so the moderation queue has something in it."},
-    )
-
+    print("Adding a support conversation…")
     t = (
         await ayesha.post(
             f"{API}/account/messages",
             json={
-                "product_id": str(product_ids["Ayat al-Kursi in Gold Leaf Thuluth"]),
+                "product_id": str(product_ids[PRODUCTS[0]["title"]]),
                 "body": "Assalamu alaikum! Could you do the larger size with a black frame instead of walnut?",
             },
         )
     ).json()
-    await noor.post(
-        f"{API}/seller/messages/{t['id']}",
-        json={
-            "body": "Wa alaikum assalam! Yes, black frame is no extra cost. It adds about 3 days to dispatch."
-        },
-    )
-    await imran.post(
-        f"{API}/account/messages",
-        json={
-            "store_slug": SELLERS[1]["store"][0],
-            "body": "Do you take commissions for a nikah gift? A couplet with two names.",
-        },
+    await team.post(
+        f"{API}/admin/messages/{t['id']}",
+        json={"body": "Wa alaikum assalam! (Demo reply) Yes, we can do a black frame."},
     )
 
     from app.events.bus import relay_once
 
     await relay_once(SessionLocal, limit=1000)
-    for c in (noor, zaid, ayesha, imran):
+    for c in (team, ayesha, imran):
         await c.aclose()
 
     print(f"""
 Demo data ready. Every account's password is {PASSWORD}
 
-  Admin     {ADMIN_EMAIL}     → /admin  (super admin)
-  Support   support@example.com   → /admin  (support role, limited menu)
-  Artist    noor@example.com      → /seller (Noor Calligraphy Studio)
-  Artist    zaid@example.com      → /seller (Zaid Khattat Atelier)
-  Applicant hamza@example.com     → seller application waiting in /admin/sellers
-  Customer  ayesha@example.com    → delivered, shipped and new orders; 2 reviews; a message thread
-  Customer  imran@example.com     → delivered order waiting for a review (/account/reviews)
+  Owner      {ADMIN_EMAIL}        → /admin  (super admin)
+  Support    support@example.com      → /admin  (orders, returns, messages, reviews)
+  Catalogue  catalogue@example.com    → /admin  (products, categories, stock)
+  Customer   ayesha@example.com       → delivered, shipped and new orders; a support thread
+  Customer   imran@example.com        → delivered and packed orders
 
-Coupon WELCOME10 · 12 live products · 1 product in moderation · 1 reported review · emails in Mailpit (:8025)
+{len(PRODUCTS)} live demo products (SKUs DEMO-…) · 1 draft · coupon WELCOME10 · emails in Mailpit (:8025)
+No reviews are seeded: sign in as a customer with a delivered order and write one at /account/reviews.
 """)

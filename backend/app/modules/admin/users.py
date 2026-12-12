@@ -229,7 +229,7 @@ async def set_roles(user_id: uuid.UUID, data: RolesIn, actor: UsersManage, sessi
     _check_grant(actor, data.roles)
     if {"super_admin", "admin"} & set(current_staff) and not actor.has_role("super_admin"):
         raise Forbidden("Only a super admin can change an admin's roles")
-    keep = [r for r in u.roles if r.code not in STAFF_ROLES]  # customer / seller roles stay
+    keep = [r for r in u.roles if r.code not in STAFF_ROLES]  # the customer role stays
     u.roles = keep + await _roles(session, data.roles)
     if not data.roles:
         await identity.revoke_all_sessions(session, u.id)  # access removed: end admin sessions now

@@ -41,7 +41,7 @@ export function ResetPasswordForm() {
       <div className="space-y-6 text-center">
         <h1 className="display text-4xl">Password updated</h1>
         <p className="text-muted-foreground">You have been signed out everywhere. Sign in with your new password.</p>
-        <Link href="/login" className="text-emerald hover:underline">
+        <Link href="/login" className="text-burgundy hover:underline">
           Sign in
         </Link>
       </div>

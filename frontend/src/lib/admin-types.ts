@@ -1,18 +1,20 @@
 /** Response shapes of the /admin/* API (see backend app/modules/admin). Amounts are paise. */
-import type { OrderHistory, OrderItem, ReturnRequest, Shipment } from "@/lib/types";
+import type { Order } from "@/lib/types";
 
 export type AdminDashboard = {
-  gmv_30d_paise: number;
+  gross_sales_30d_paise: number;
+  refunds_30d_paise: number;
+  net_sales_30d_paise: number;
   orders_30d: number;
   aov_30d_paise: number;
-  commission_30d_paise: number;
+  delivered_30d: number;
+  cancelled_30d: number;
   new_customers_30d: number;
+  stock_retail_value_paise: number;
   daily_sales: { date: string; total_paise: number }[];
-  top_sellers: { store_name: string; sales_paise: number }[];
-  queues: Record<
-    "seller_applications" | "products_to_review" | "orders_awaiting_acceptance" | "open_returns" | "manual_refunds" | "payouts_processing",
-    number
-  >;
+  best_sellers: { product_title: string; units: number }[];
+  recent_orders: { id: string; order_number: string; status: string; total_paise: number; placed_at: string | null }[];
+  queues: Record<"to_process" | "to_dispatch" | "in_transit" | "open_returns" | "manual_refunds" | "low_stock" | "out_of_stock", number>;
 };
 
 export type AdminOrderRow = {
@@ -20,14 +22,16 @@ export type AdminOrderRow = {
   order_number: string;
   customer_name: string | null;
   contact_email: string;
+  city: string | null;
   status: string;
   payment_method: string;
   payment_status: string;
   total_paise: number;
   refunded_paise: number;
-  store_count: number;
   item_count: number;
+  open_returns: number;
   created_at: string;
+  placed_at: string | null;
 };
 
 export type AdminRefund = {
@@ -35,7 +39,6 @@ export type AdminRefund = {
   order_id: string;
   order_number: string | null;
   payment_method: string | null;
-  seller_order_id: string | null;
   amount_paise: number;
   reason: string;
   status: string;
@@ -46,50 +49,12 @@ export type AdminRefund = {
   processed_at: string | null;
 };
 
-export type AdminSellerOrder = {
-  id: string;
-  seller_id: string;
-  sub_order_number: string;
-  status: string;
-  store_name: string;
-  store_slug: string;
-  subtotal_paise: number;
-  discount_paise: number;
-  shipping_paise: number;
-  total_paise: number;
-  commission_paise: number;
-  tcs_paise: number;
-  tds_paise: number;
-  seller_net_paise: number;
-  refunded_paise: number;
-  cancel_reason: string | null;
-  can_cancel: boolean;
-  can_deliver: boolean;
-  items: OrderItem[];
-  shipments: Shipment[];
-  returns: ReturnRequest[];
-};
+export type OrderAction = "start" | "pack" | "ready" | "ship" | "out_for_delivery" | "deliver" | "cancel";
 
-export type AdminOrder = {
-  id: string;
-  order_number: string;
-  status: string;
-  payment_method: string;
-  payment_status: string;
-  subtotal_paise: number;
-  discount_paise: number;
-  shipping_paise: number;
-  tax_paise: number;
-  total_paise: number;
-  refunded_paise: number;
-  coupon_code: string | null;
-  shipping_address: Record<string, string | null>;
-  customer_note: string | null;
-  created_at: string;
-  placed_at: string | null;
-  cancel_reason: string | null;
+export type AdminOrder = Order & {
+  internal_note: string | null;
+  allowed_actions: OrderAction[];
   customer: { id: string; full_name: string | null; email: string; phone: string | null };
-  seller_orders: AdminSellerOrder[];
   payments: {
     id: string;
     provider_order_id: string | null;
@@ -103,8 +68,9 @@ export type AdminOrder = {
     created_at: string;
   }[];
   refunds: AdminRefund[];
-  history: OrderHistory[];
 };
+
+export type OrderQueueCounts = Record<string, number>;
 
 export type UserBrief = {
   id: string;
@@ -126,58 +92,20 @@ export type CustomerDetail = CustomerRow & {
 
 export type Role = { code: string; name: string; permissions: string[] };
 
-export type CommissionRule = {
-  id: string;
-  scope: "category" | "seller";
-  category_id: number | null;
-  seller_id: string | null;
-  target_name: string | null;
-  rate_bps: number;
-  effective_from: string | null;
-  effective_to: string | null;
-  note: string | null;
-};
-
-export type SellerBalance = {
-  seller_id: string;
-  store_name: string;
-  legal_name: string;
-  pending_paise: number;
-  available_paise: number;
-  lifetime_earned_paise: number;
-  lifetime_paid_paise: number;
-};
-
-export type Payout = {
-  id: string;
-  payout_number: string;
-  seller_id: string;
-  store_name: string | null;
-  amount_paise: number;
-  status: string;
-  method: string;
-  account: Record<string, string | null> | null;
-  utr: string | null;
-  note: string | null;
-  created_at: string;
-  paid_at: string | null;
-};
+type FinanceWindow = { gross_sales_paise: number; refunds_paise: number; net_sales_paise: number; orders: number };
 
 export type FinanceSummary = {
-  sellers_pending_paise: number;
-  sellers_available_paise: number;
-  paid_out_paise: number;
-  payouts_processing_paise: number;
+  last_30_days: FinanceWindow;
+  all_time: FinanceWindow;
+  cod_to_collect_paise: number;
   manual_refunds_pending: number;
+  failed_refunds: number;
 };
 
 export type Coupon = {
   id: string;
   code: string;
   description: string | null;
-  owner_type: "platform" | "seller";
-  seller_id: string | null;
-  store_name: string | null;
   discount_type: "percent" | "fixed";
   value: number;
   max_discount_paise: number | null;

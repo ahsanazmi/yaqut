@@ -1,4 +1,4 @@
-"""Coupons: platform-funded or seller-funded discounts, and their redemptions."""
+"""Coupons (YAQUT-funded discounts) and their redemptions."""
 
 import uuid
 from datetime import datetime
@@ -20,7 +20,6 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base, Timestamps, UUIDPk, check_in
 
-COUPON_OWNERS = ("platform", "seller")
 COUPON_TYPES = ("percent", "fixed")
 REDEMPTION_STATUSES = ("pending", "confirmed", "void")
 
@@ -28,9 +27,7 @@ REDEMPTION_STATUSES = ("pending", "confirmed", "void")
 class Coupon(UUIDPk, Timestamps, Base):
     __tablename__ = "coupons"
     __table_args__ = (
-        CheckConstraint(check_in("owner_type", COUPON_OWNERS), name="owner_type"),
         CheckConstraint(check_in("discount_type", COUPON_TYPES), name="discount_type"),
-        CheckConstraint("owner_type = 'platform' OR seller_id IS NOT NULL", name="seller_owner"),
         CheckConstraint(
             "(discount_type = 'percent' AND value > 0 AND value <= 10000) "
             "OR (discount_type = 'fixed' AND value > 0)",
@@ -39,10 +36,6 @@ class Coupon(UUIDPk, Timestamps, Base):
     )
     code: Mapped[str] = mapped_column(CITEXT, unique=True)
     description: Mapped[str | None] = mapped_column(String(200))
-    owner_type: Mapped[str] = mapped_column(String(16), default="platform")
-    seller_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("seller_profiles.id", ondelete="CASCADE"), index=True
-    )
     discount_type: Mapped[str] = mapped_column(String(16))
     value: Mapped[int] = mapped_column(BigInteger)  # bps for percent, paise for fixed
     max_discount_paise: Mapped[int | None] = mapped_column(BigInteger)

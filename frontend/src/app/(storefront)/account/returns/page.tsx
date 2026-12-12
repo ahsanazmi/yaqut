@@ -12,9 +12,9 @@ import { fmtDate, money } from "@/lib/format";
 import { RETURN_REASONS, type Paged, type ReturnRequest } from "@/lib/types";
 
 const NEXT_STEP: Record<string, string> = {
-  requested: "Waiting for the artist to respond.",
-  approved: "Approved: please send the item back to the artist. You'll be refunded when it arrives.",
-  rejected: "The artist declined this return.",
+  requested: "We're reviewing your request.",
+  approved: "Approved: please send the item back to us. You'll be refunded once it arrives and has been checked.",
+  rejected: "We couldn't accept this return.",
   refunded: "Refunded to your original payment method (cash-on-delivery refunds are paid by bank transfer).",
   cancelled: "You withdrew this request.",
 };
@@ -50,7 +50,7 @@ export default function ReturnsPage() {
                     <Link href={`/account/orders/${r.order_number}`} className="hover:underline">{r.order_number}</Link> · {RETURN_REASONS[r.reason]} · {fmtDate(r.created_at)}
                   </p>
                   <p className="mt-1">{NEXT_STEP[r.status]}</p>
-                  {r.seller_note && <p className="text-muted-foreground">Artist: “{r.seller_note}”</p>}
+                  {r.staff_note && <p className="text-muted-foreground">YAQUT: “{r.staff_note}”</p>}
                 </div>
                 <div className="flex flex-col items-end gap-2">
                   <StatusBadge status={r.status} />

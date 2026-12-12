@@ -34,11 +34,11 @@ export default function AddressesPage() {
               <div className="mb-2 flex items-center gap-2">
                 <span className="font-medium">{a.full_name}</span>
                 {a.label && <span className="text-xs text-muted-foreground">· {a.label}</span>}
-                {a.is_default_shipping && <span className="ml-auto rounded-full bg-emerald/10 px-2 text-xs text-emerald">Default</span>}
+                {a.is_default_shipping && <span className="ml-auto rounded-full bg-burgundy/10 px-2 text-xs text-burgundy">Default</span>}
               </div>
               <p className="text-muted-foreground">{[a.line1, a.line2, a.landmark].filter(Boolean).join(", ")}<br />{a.city}, {a.state} {a.postal_code}<br />{a.phone}</p>
               <div className="mt-4 flex gap-3">
-                <button className="text-emerald hover:underline" onClick={() => setEditing(a)}>Edit</button>
+                <button className="text-burgundy hover:underline" onClick={() => setEditing(a)}>Edit</button>
                 <button className="text-destructive hover:underline" onClick={() => confirm("Remove this address?") && del.mutate(a.id)}>Remove</button>
               </div>
             </div>

@@ -13,9 +13,6 @@ export type CartLine = {
   variant_title: string;
   sku: string;
   image_url: string | null;
-  store_name: string;
-  store_slug: string;
-  seller_id: string;
   quantity: number;
   unit_price_paise: number;
   compare_at_price_paise: number | null;
@@ -28,7 +25,7 @@ export type CartLine = {
 
 export type Cart = {
   id: string | null;
-  groups: { seller_id: string; store_name: string; store_slug: string; items: CartLine[]; subtotal_paise: number }[];
+  items: CartLine[];
   item_count: number;
   subtotal_paise: number;
   has_issues: boolean;

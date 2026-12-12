@@ -10,7 +10,7 @@ import { EmptyState, ErrorState, LoadingRows, NativeSelect, PageHeader, Paginati
 import { Field } from "@/components/form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { useCategoryOptions, useSellerOptions } from "@/hooks/use-admin-options";
+import { useCategoryOptions } from "@/hooks/use-admin-options";
 import { api } from "@/lib/api/client";
 import type { Coupon } from "@/lib/admin-types";
 import { fmtDate, money, paiseToRupees, rupeesToPaise } from "@/lib/format";
@@ -45,10 +45,9 @@ export default function AdminCouponsPage() {
     placeholderData: keepPreviousData,
   });
   const [editing, setEditing] = useState<Coupon | "new" | null>(null);
-  const blank = { owner_type: "platform", discount_type: "percent", seller_id: "", cats: [] as string[] };
+  const blank = { discount_type: "percent", cats: [] as string[] };
   const [form, setForm] = useState(blank);
   const open = editing !== null;
-  const sellers = useSellerOptions(open && form.owner_type === "seller");
   const categories = useCategoryOptions(open);
   const current = editing && editing !== "new" ? editing : null;
   const save = useMutation({
@@ -62,8 +61,8 @@ export default function AdminCouponsPage() {
   });
   const toggle = useMutation({
     mutationFn: (c: Coupon) => {
-      const { id, store_name, times_used, created_at, ...rest } = c;
-      void store_name; void times_used; void created_at;
+      const { id, times_used, created_at, ...rest } = c;
+      void times_used; void created_at;
       return api(`/admin/coupons/${id}`, { method: "PUT", body: { ...rest, is_active: !c.is_active } });
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["admin", "coupons"] }),
@@ -74,7 +73,7 @@ export default function AdminCouponsPage() {
     setForm(
       c === "new"
         ? blank
-        : { owner_type: c.owner_type, discount_type: c.discount_type, seller_id: c.seller_id ?? "", cats: c.category_ids?.map(String) ?? [] },
+        : { discount_type: c.discount_type, cats: c.category_ids?.map(String) ?? [] },
     );
     setEditing(c);
   };
@@ -83,7 +82,7 @@ export default function AdminCouponsPage() {
     <>
       <PageHeader
         title="Coupons"
-        description="Discount codes funded by the platform or by an individual seller."
+        description="Discount codes customers enter at checkout. Discounts reduce the order total before GST is worked out."
         actions={<Button onClick={() => start("new")}><Plus /> New coupon</Button>}
       />
       <div className="mb-4 relative w-fit">
@@ -99,7 +98,6 @@ export default function AdminCouponsPage() {
           columns={[
             { header: "Code", cell: (c) => <><span className="font-mono font-medium">{c.code}</span>{c.description && <div className="text-xs text-muted-foreground">{c.description}</div>}</> },
             { header: "Discount", cell: (c) => describe(c) },
-            { header: "Funded by", cell: (c) => (c.owner_type === "seller" ? c.store_name ?? "Seller" : "Platform") },
             { header: "Valid", cell: (c) => <span className="text-muted-foreground">{c.starts_at ? fmtDate(c.starts_at) : "Now"} → {c.ends_at ? fmtDate(c.ends_at) : "no end"}</span> },
             { header: "Used", align: "right", cell: (c) => `${c.times_used}${c.usage_limit ? ` / ${c.usage_limit}` : ""}` },
             { header: "State", cell: (c) => <StatusBadge status={couponState(c)} /> },
@@ -130,8 +128,6 @@ export default function AdminCouponsPage() {
           save.mutate({
             code: v.code.trim().toUpperCase(),
             description: v.description || null,
-            owner_type: form.owner_type,
-            seller_id: form.owner_type === "seller" ? form.seller_id : null,
             discount_type: form.discount_type,
             value: form.discount_type === "percent" ? Math.round(Number(v.value) * 100) : rupeesToPaise(v.value),
             max_discount_paise: form.discount_type === "percent" && v.max_discount ? rupeesToPaise(v.max_discount) : null,
@@ -152,20 +148,6 @@ export default function AdminCouponsPage() {
           <Field label="Description (shown to shoppers)" name="description">
             <Input id="description" name="description" maxLength={200} defaultValue={current?.description ?? ""} className="h-10 bg-white" />
           </Field>
-          <Field label="Funded by" name="owner_type">
-            <NativeSelect id="owner_type" value={form.owner_type} onChange={(e) => setForm((f) => ({ ...f, owner_type: e.target.value }))}>
-              <option value="platform">Platform (reduces our commission income)</option>
-              <option value="seller">A seller (reduces their earnings)</option>
-            </NativeSelect>
-          </Field>
-          {form.owner_type === "seller" ? (
-            <Field label="Seller" name="seller_id" hint="Applies only to this seller's products">
-              <NativeSelect id="seller_id" required value={form.seller_id} onChange={(e) => setForm((f) => ({ ...f, seller_id: e.target.value }))}>
-                <option value="" disabled>{sellers.isLoading ? "Loading…" : "Choose…"}</option>
-                {sellers.data?.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-              </NativeSelect>
-            </Field>
-          ) : <div />}
           <Field label="Discount type" name="discount_type">
             <NativeSelect id="discount_type" value={form.discount_type} onChange={(e) => setForm((f) => ({ ...f, discount_type: e.target.value }))}>
               <option value="percent">Percentage</option>

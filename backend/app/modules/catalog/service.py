@@ -23,12 +23,10 @@ from app.modules.catalog.schemas import (
     ProductCard,
     ProductIn,
     ProductOut,
-    StoreBrief,
     VariantOut,
 )
 from app.modules.inventory import service as inventory
 from app.modules.inventory.models import Inventory
-from app.modules.sellers.models import SellerProfile, SellerStore
 
 ALLOWED_TAGS = {"p", "br", "strong", "b", "em", "i", "u", "ul", "ol", "li", "h3", "h4", "blockquote", "a"}
 
@@ -107,24 +105,20 @@ def _refresh_derived(product: Product) -> None:
     product.search_text = " ".join(p for p in parts if p)
 
 
-async def _apply(
-    session: AsyncSession, product: Product, data: ProductIn, seller: SellerProfile, actor_id: uuid.UUID
-) -> None:
+async def _apply(session: AsyncSession, product: Product, data: ProductIn, actor_id: uuid.UUID) -> None:
     category = await session.get(Category, data.category_id)
     if category is None or not category.is_active:
         raise ValidationFailed("Choose a valid category", code="invalid_category")
 
-    # SKU uniqueness across this seller's other products
+    # SKUs are unique across the whole catalogue.
     skus = [v.sku for v in data.variants]
     clash = await session.scalar(
         select(ProductVariant.sku).where(
-            ProductVariant.seller_id == seller.id,
-            ProductVariant.sku.in_(skus),
-            ProductVariant.product_id != product.id,
+            ProductVariant.sku.in_(skus), ProductVariant.product_id != product.id
         )
     )
     if clash:
-        raise Conflict(f"SKU '{clash}' is already used by another of your products", code="sku_taken")
+        raise Conflict(f"SKU '{clash}' is already used by another product", code="sku_taken")
 
     product.title = data.title.strip()
     product.subtitle = data.subtitle
@@ -135,6 +129,12 @@ async def _apply(
     product.script_style = data.script_style
     product.language = data.language
     product.materials = data.materials
+    product.care_instructions = (data.care_instructions or "").strip() or None
+    product.shipping_note = (data.shipping_note or "").strip() or None
+    product.stock_display = data.stock_display
+    product.seo_title = data.seo_title
+    product.seo_description = data.seo_description
+    product.is_featured = data.is_featured
     product.hsn_code = data.hsn_code
     product.tax_rate_bps = data.tax_rate_bps
     product.lead_time_days = data.lead_time_days
@@ -148,35 +148,38 @@ async def _apply(
         product.custom_fields.append(ProductCustomField(position=i, **f.model_dump()))
 
     existing = {v.id: v for v in product.variants}
+    # A row sent without an id but with an SKU this product already has is that variant
+    # (SKUs are unique store-wide, so it cannot be a new one).
+    claimed = {vin.id for vin in data.variants if vin.id}
+    by_sku = {v.sku: v.id for v in product.variants if v.id not in claimed}
     seen: set[uuid.UUID] = set()
     for pos, vin in enumerate(data.variants):
         mode = "unlimited" if data.product_type == "digital" else vin.tracking_mode
         fields = vin.model_dump(exclude={"id", "stock", "tracking_mode", "low_stock_threshold"})
+        if vin.id is None and vin.sku in by_sku:
+            vin = vin.model_copy(update={"id": by_sku.pop(vin.sku)})
         if vin.id and vin.id in existing:
             variant = existing[vin.id]
             for k, v in fields.items():
                 setattr(variant, k, v)
             variant.position = pos
             seen.add(variant.id)
+            # Quantities never change from the product form: stock moves only through recorded
+            # inventory operations (receiving, adjustments with a reason, orders, returns).
             inv = await session.get(Inventory, variant.id)
-            if inv and (
-                inv.on_hand != vin.stock
-                or inv.tracking_mode != mode
-                or inv.low_stock_threshold != vin.low_stock_threshold
-            ):
+            if inv and (inv.tracking_mode != mode or inv.low_stock_threshold != vin.low_stock_threshold):
                 await inventory.adjust_stock(
                     session,
                     variant.id,
-                    set_on_hand=vin.stock,
                     tracking_mode=mode,
                     low_stock_threshold=vin.low_stock_threshold,
                     actor_id=actor_id,
-                    note="product edit",
+                    note="product settings",
                 )
         elif vin.id:
             raise ValidationFailed("Unknown variant id", code="invalid_variant")
         else:
-            variant = ProductVariant(product_id=product.id, seller_id=seller.id, position=pos, **fields)
+            variant = ProductVariant(product_id=product.id, position=pos, **fields)
             session.add(variant)
             product.variants.append(variant)
             await session.flush()
@@ -184,7 +187,7 @@ async def _apply(
                 session,
                 variant.id,
                 tracking_mode=mode,
-                on_hand=vin.stock,
+                on_hand=vin.stock,  # opening stock, recorded as a movement
                 low_stock_threshold=vin.low_stock_threshold,
                 actor_id=actor_id,
             )
@@ -198,11 +201,8 @@ async def _apply(
     _refresh_derived(product)
 
 
-async def create_product(
-    session: AsyncSession, seller: SellerProfile, data: ProductIn, actor_id: uuid.UUID
-) -> Product:
+async def create_product(session: AsyncSession, data: ProductIn, actor_id: uuid.UUID) -> Product:
     product = Product(
-        seller_id=seller.id,
         category_id=data.category_id,
         slug=await unique_product_slug(session, data.title),
         title=data.title,
@@ -211,18 +211,16 @@ async def create_product(
     session.add(product)
     await session.flush()
     await session.refresh(product, ["variants", "images", "custom_fields", "tags", "category"])
-    await _apply(session, product, data, seller, actor_id)
+    await _apply(session, product, data, actor_id)
     return product
 
 
 async def update_product(
-    session: AsyncSession, product: Product, seller: SellerProfile, data: ProductIn, actor_id: uuid.UUID
+    session: AsyncSession, product: Product, data: ProductIn, actor_id: uuid.UUID
 ) -> Product:
     if product.status == "archived":
         raise Conflict("Archived products cannot be edited")
-    await _apply(session, product, data, seller, actor_id)
-    if product.status == "rejected":
-        product.status = "draft"
+    await _apply(session, product, data, actor_id)
     return product
 
 
@@ -242,44 +240,23 @@ def publish_problems(product: Product) -> list[str]:
     return problems
 
 
-async def submit_for_review(product: Product) -> None:
-    if product.status not in ("draft", "rejected", "inactive"):
-        raise Conflict(f"Cannot submit a product in status '{product.status}'")
+def publish(product: Product) -> None:
+    """Make a draft or unpublished product visible in the shop."""
+    if product.status not in ("draft", "inactive"):
+        raise Conflict(f"Cannot publish a product in status '{product.status}'")
     problems = publish_problems(product)
     if problems:
         raise ValidationFailed(
             "This product is not ready to publish", code="not_publishable", extra={"problems": problems}
         )
-    product.status = "pending_review"
-    product.moderation_note = None
-
-
-def set_active(product: Product, active: bool) -> None:
-    if active:
-        if product.status != "inactive":
-            raise Conflict("Only unpublished products can be republished")
-        if product.published_at is None:
-            raise Conflict("This product has not been approved yet; submit it for review")
-        product.status = "active"
-    else:
-        if product.status != "active":
-            raise Conflict("Only live products can be unpublished")
-        product.status = "inactive"
-
-
-def approve(product: Product) -> None:
-    if product.status != "pending_review":
-        raise Conflict("Only products pending review can be approved")
     product.status = "active"
-    product.moderation_note = None
     product.published_at = product.published_at or datetime.now(UTC)
 
 
-def reject(product: Product, note: str | None) -> None:
-    if product.status not in ("pending_review", "active", "inactive"):
-        raise Conflict(f"Cannot reject a product in status '{product.status}'")
-    product.status = "rejected"
-    product.moderation_note = note
+def unpublish(product: Product) -> None:
+    if product.status != "active":
+        raise Conflict("Only live products can be unpublished")
+    product.status = "inactive"
 
 
 def archive(product: Product) -> None:
@@ -295,9 +272,30 @@ async def inventory_for(session: AsyncSession, products: list[Product]) -> dict[
     return await inventory.available_map(session, ids)
 
 
-def variant_out(v: ProductVariant, inv: Inventory | None, seller_view: bool) -> VariantOut:
+LOW_STOCK_SHOWN_AT = 3  # "Only N left" appears at or below this when stock_display is "low_stock"
+
+
+def public_available(available: int | None, display: str) -> int | None:
+    """What customers are told about a stock-limited variant's quantity.
+
+    `None` means "no number shown"; whether it can be bought is always given by `in_stock`.
+    """
+    if available is None or display == "exact":
+        return available
+    if display == "low_stock" and available <= LOW_STOCK_SHOWN_AT:
+        return available
+    return None
+
+
+def variant_out(
+    v: ProductVariant, inv: Inventory | None, admin_view: bool, display: str = "exact"
+) -> VariantOut:
     mode = inv.tracking_mode if inv else "tracked"
     available = inv.available if inv else 0
+    if available is not None:
+        available = max(available, 0)
+    in_stock = available is None or available > 0
+    shown = available if admin_view else public_available(available, display)
     return VariantOut(
         id=v.id,
         sku=v.sku,
@@ -313,17 +311,16 @@ def variant_out(v: ProductVariant, inv: Inventory | None, seller_view: bool) -> 
         height_mm=v.height_mm,
         is_active=v.is_active,
         tracking_mode=mode,
-        stock=inv.on_hand if (inv and seller_view) else None,
-        reserved=inv.reserved if (inv and seller_view) else None,
-        available=None if available is None else max(available, 0),
-        low_stock_threshold=inv.low_stock_threshold if (inv and seller_view) else None,
+        stock=inv.on_hand if (inv and admin_view) else None,
+        reserved=inv.reserved if (inv and admin_view) else None,
+        available=shown,
+        in_stock=in_stock,
+        low_stock_threshold=inv.low_stock_threshold if (inv and admin_view) else None,
     )
 
 
-def product_out(
-    p: Product, inv: dict[uuid.UUID, Inventory], *, seller_view: bool, store: SellerStore | None = None
-) -> ProductOut:
-    variants = p.variants if seller_view else [v for v in p.variants if v.is_active]
+def product_out(p: Product, inv: dict[uuid.UUID, Inventory], *, admin_view: bool) -> ProductOut:
+    variants = p.variants if admin_view else [v for v in p.variants if v.is_active]
     return ProductOut(
         id=p.id,
         slug=p.slug,
@@ -331,12 +328,16 @@ def product_out(
         subtitle=p.subtitle,
         description=p.description,
         status=p.status,
-        moderation_note=p.moderation_note if seller_view else None,
         product_type=p.product_type,
         category=category_out(p.category),
         script_style=p.script_style,
         language=p.language,
         materials=p.materials,
+        care_instructions=p.care_instructions,
+        shipping_note=p.shipping_note,
+        stock_display=p.stock_display,
+        seo_title=p.seo_title,
+        seo_description=p.seo_description,
         hsn_code=p.hsn_code,
         tax_rate_bps=p.tax_rate_bps,
         lead_time_days=p.lead_time_days,
@@ -355,7 +356,7 @@ def product_out(
             )
             for i in p.images
         ],
-        variants=[variant_out(v, inv.get(v.id), seller_view) for v in variants],
+        variants=[variant_out(v, inv.get(v.id), admin_view, p.stock_display) for v in variants],
         custom_fields=[
             CustomFieldOut(id=f.id, **{k: getattr(f, k) for k in CustomFieldOut.model_fields if k != "id"})
             for f in p.custom_fields
@@ -367,23 +368,10 @@ def product_out(
         published_at=p.published_at,
         created_at=p.created_at,
         updated_at=p.updated_at,
-        store=StoreBrief(
-            id=store.id,
-            slug=store.slug,
-            name=store.name,
-            city=store.city,
-            logo_url=public_url(store.logo_key),
-            rating_avg=float(store.rating_avg or 0),
-            rating_count=store.rating_count,
-        )
-        if store
-        else None,
     )
 
 
-def product_card(
-    p: Product, inv: dict[uuid.UUID, Inventory], store: SellerStore | None = None, seller_view: bool = False
-) -> ProductCard:
+def product_card(p: Product, inv: dict[uuid.UUID, Inventory], admin_view: bool = False) -> ProductCard:
     active = [v for v in p.variants if v.is_active]
     cheapest = min(active, key=lambda v: v.price_paise) if active else None
     in_stock = False
@@ -408,19 +396,16 @@ def product_card(
         rating_avg=float(p.rating_avg or 0),
         rating_count=p.rating_count,
         status=p.status,
-        store_name=store.name if store else None,
-        store_slug=store.slug if store else None,
         in_stock=in_stock,
         is_customizable=bool(p.custom_fields),
-        stock_total=stock_total if seller_view else None,
+        stock_total=stock_total if admin_view else None,
         created_at=p.created_at,
     )
 
 
-async def get_seller_product(session: AsyncSession, seller_id: uuid.UUID, product_id: uuid.UUID) -> Product:
+async def get_product(session: AsyncSession, product_id: uuid.UUID) -> Product:
     product = await session.get(Product, product_id)
-    # Ownership check: a seller can only ever see their own products (404, not 403, to avoid probing).
-    if product is None or product.seller_id != seller_id or product.deleted_at is not None:
+    if product is None or product.deleted_at is not None:
         raise NotFound("Product not found")
     return product
 
@@ -428,8 +413,7 @@ async def get_seller_product(session: AsyncSession, seller_id: uuid.UUID, produc
 async def category_counts(session: AsyncSession) -> dict[int, int]:
     rows = await session.execute(
         select(Product.category_id, func.count())
-        .join(SellerProfile, SellerProfile.id == Product.seller_id)
-        .where(Product.status == "active", SellerProfile.status == "approved")
+        .where(Product.status == "active", Product.deleted_at.is_(None))
         .group_by(Product.category_id)
     )
     return dict(rows.all())

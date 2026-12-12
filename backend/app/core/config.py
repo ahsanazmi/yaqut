@@ -12,7 +12,7 @@ class Settings(BaseSettings):
 
     # --- general ---
     environment: Literal["development", "test", "staging", "production"] = "development"
-    app_name: str = "Calligraphy Marketplace"
+    app_name: str = "YAQUT"
     public_site_url: str = "http://localhost:3000"
     api_prefix: str = "/api/v1"
     log_level: str = "INFO"
@@ -45,7 +45,7 @@ class Settings(BaseSettings):
     max_document_bytes: int = 10 * 1024 * 1024
 
     # --- email ---
-    email_from: str = "Calligraphy Marketplace <no-reply@localhost>"
+    email_from: str = "YAQUT <no-reply@localhost>"
     email_backend: Literal["smtp", "resend", "console"] = "smtp"
     smtp_host: str = "localhost"
     smtp_port: int = 1025
@@ -60,10 +60,6 @@ class Settings(BaseSettings):
     razorpay_webhook_secret: SecretStr | None = None
     cod_enabled: bool = True
     checkout_reservation_minutes: int = 20
-
-    # --- marketplace ---
-    marketplace_live_publishing: bool = False
-    marketplace_sandbox_latency_ms: int = 150  # simulated network latency of the sandbox adapter
 
     # --- google oauth (optional) ---
     google_client_id: str | None = None

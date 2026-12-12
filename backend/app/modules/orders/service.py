@@ -1,12 +1,10 @@
-"""Checkout quote, seller-wise order splitting, and the order payment lifecycle.
+"""Checkout quote, order placement and the order payment lifecycle.
 
 Money rules (all integer paise):
 - Prices are GST-inclusive; `tax_paise` is the GST contained in each line's net amount.
-- A platform coupon is platform-funded: the seller is credited the undiscounted price.
-  A seller coupon is seller-funded: it reduces the seller's credit.
-- Shipping is charged per seller (each seller ships separately) and credited to that seller.
-- Commission = rate × (line total − seller-funded discount). TCS/TDS are computed on the
-  seller's taxable value (gross − GST). Rates come from settings; flagged for CA review.
+- Coupons are YAQUT-funded and allocated pro rata across eligible lines (exact to the paisa).
+- Shipping is charged once per order from the configured rules (flat rate, free above a threshold)
+  until a courier provider supplies live rates.
 """
 
 import uuid
@@ -18,18 +16,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.errors import Conflict, NotFound, ValidationFailed
+from app.core.money import included_tax
 from app.modules.cart.models import Cart
 from app.modules.cart.service import PricedLine, price_items
 from app.modules.catalog.models import Product
 from app.modules.customers.models import Address
 from app.modules.identity.models import User
 from app.modules.inventory import service as inventory
-from app.modules.ledger.service import CommissionResolver, bps, included_tax, mark_accrued
-from app.modules.orders.models import Order, OrderItem, OrderStatusHistory, SellerOrder
+from app.modules.orders.models import Order, OrderItem, OrderStatusHistory
 from app.modules.platform.service import emit, get_setting
 from app.modules.promotions.models import CouponRedemption
 from app.modules.promotions.service import CouponInvalid, CouponLine, CouponResult, apply_coupon
-from app.modules.sellers.models import SellerProfile, SellerStore
 
 RESERVATION_SOURCE = "order_item"
 
@@ -41,10 +38,7 @@ RESERVATION_SOURCE = "order_item"
 class QuoteLine:
     priced: PricedLine
     discount: int = 0
-    seller_discount: int = 0
     tax: int = 0
-    commission_rate_bps: int = 0
-    commission: int = 0
 
     @property
     def net(self) -> int:
@@ -52,13 +46,15 @@ class QuoteLine:
 
 
 @dataclass
-class QuoteGroup:
-    seller: SellerProfile
-    store: SellerStore
-    lines: list[QuoteLine] = field(default_factory=list)
+class Quote:
+    lines: list[QuoteLine]
     shipping: int = 0
-    tcs: int = 0
-    tds: int = 0
+    coupon: CouponResult | None = None
+    coupon_code: str | None = None
+    coupon_error: str | None = None
+    cod_available: bool = False
+    cod_reason: str | None = None
+    issues: list[str] = field(default_factory=list)
 
     @property
     def subtotal(self) -> int:
@@ -69,60 +65,8 @@ class QuoteGroup:
         return sum(ql.discount for ql in self.lines)
 
     @property
-    def seller_discount(self) -> int:
-        return sum(ql.seller_discount for ql in self.lines)
-
-    @property
     def tax(self) -> int:
         return sum(ql.tax for ql in self.lines)
-
-    @property
-    def commission(self) -> int:
-        return sum(ql.commission for ql in self.lines)
-
-    @property
-    def total(self) -> int:
-        return self.subtotal - self.discount + self.shipping
-
-    @property
-    def commission_rate_bps(self) -> int:
-        base = self.subtotal - self.seller_discount
-        return round(self.commission * 10000 / base) if base > 0 else 0
-
-    @property
-    def seller_net(self) -> int:
-        return self.subtotal - self.seller_discount + self.shipping - self.commission - self.tcs - self.tds
-
-
-@dataclass
-class Quote:
-    groups: list[QuoteGroup]
-    coupon: CouponResult | None = None
-    coupon_code: str | None = None
-    coupon_error: str | None = None
-    cod_available: bool = False
-    cod_reason: str | None = None
-    issues: list[str] = field(default_factory=list)
-
-    @property
-    def lines(self) -> list[QuoteLine]:
-        return [ql for g in self.groups for ql in g.lines]
-
-    @property
-    def subtotal(self) -> int:
-        return sum(g.subtotal for g in self.groups)
-
-    @property
-    def discount(self) -> int:
-        return sum(g.discount for g in self.groups)
-
-    @property
-    def shipping(self) -> int:
-        return sum(g.shipping for g in self.groups)
-
-    @property
-    def tax(self) -> int:
-        return sum(g.tax for g in self.groups)
 
     @property
     def total(self) -> int:
@@ -138,54 +82,35 @@ async def build_quote(
     lock_coupon: bool = False,
     strict_coupon: bool = False,
 ) -> Quote:
-    groups: dict[uuid.UUID, QuoteGroup] = {}
-    for line in priced:
-        g = groups.setdefault(line.seller.id, QuoteGroup(seller=line.seller, store=line.store))
-        g.lines.append(QuoteLine(priced=line))
-    quote = Quote(groups=list(groups.values()), coupon_code=coupon_code)
+    quote = Quote(lines=[QuoteLine(priced=p) for p in priced], coupon_code=coupon_code)
     quote.issues = [f"{p.product.title}: {msg}" for p in priced for msg in p.issues]
-    lines = quote.lines
 
-    if coupon_code and lines:
+    if coupon_code and quote.lines:
         try:
             result = await apply_coupon(
                 session,
                 coupon_code,
                 user.id if user else None,
-                [
-                    CouponLine(ql.priced.seller.id, ql.priced.product.category_id, ql.priced.line_total_paise)
-                    for ql in lines
-                ],
+                [CouponLine(ql.priced.product.category_id, ql.priced.line_total_paise) for ql in quote.lines],
                 lock=lock_coupon,
             )
             quote.coupon = result
             quote.coupon_code = result.coupon.code
-            for ql, share in zip(lines, result.per_line, strict=True):
+            for ql, share in zip(quote.lines, result.per_line, strict=True):
                 ql.discount = share
-                ql.seller_discount = share if result.seller_funded else 0
         except CouponInvalid as exc:
             if strict_coupon:
                 raise
             quote.coupon_error = exc.detail
 
-    rates = await CommissionResolver.load(session, [g.seller for g in quote.groups])
+    for ql in quote.lines:
+        ql.tax = included_tax(ql.net, ql.priced.product.tax_rate_bps or 0)
+
     ship = await get_setting(session, "shipping")
-    tax_cfg = await get_setting(session, "tax")
-    flat = int(ship.get("default_flat_paise", 0))
     free_above = ship.get("free_shipping_above_paise")
-    for g in quote.groups:
-        for ql in g.lines:
-            ql.tax = included_tax(ql.net, ql.priced.product.tax_rate_bps or 0)
-            ql.commission_rate_bps = rates.rate(g.seller.id, ql.priced.product.category_id)
-            ql.commission = bps(ql.priced.line_total_paise - ql.seller_discount, ql.commission_rate_bps)
-        g.shipping = 0 if free_above is not None and g.subtotal >= int(free_above) else flat
-        seller_gross = g.subtotal - g.seller_discount + g.shipping
-        taxable = seller_gross - sum(
-            included_tax(ql.priced.line_total_paise - ql.seller_discount, ql.priced.product.tax_rate_bps or 0)
-            for ql in g.lines
-        )
-        g.tcs = bps(taxable, int(tax_cfg.get("tcs_rate_bps", 0)))
-        g.tds = bps(taxable, int(tax_cfg.get("tds_rate_bps", 0)))
+    if quote.lines:
+        flat = int(ship.get("default_flat_paise", 0))
+        quote.shipping = 0 if free_above is not None and quote.subtotal >= int(free_above) else flat
 
     pay_cfg = await get_setting(session, "payments")
     cod_max = pay_cfg.get("cod_max_order_paise")
@@ -202,19 +127,7 @@ def quote_out(quote: Quote) -> dict:
     from app.modules.cart.service import line_out
 
     return {
-        "groups": [
-            {
-                "seller_id": g.seller.id,
-                "store_name": g.store.name,
-                "store_slug": g.store.slug,
-                "items": [{**line_out(ql.priced), "discount_paise": ql.discount} for ql in g.lines],
-                "subtotal_paise": g.subtotal,
-                "discount_paise": g.discount,
-                "shipping_paise": g.shipping,
-                "total_paise": g.total,
-            }
-            for g in quote.groups
-        ],
+        "items": [{**line_out(ql.priced), "discount_paise": ql.discount} for ql in quote.lines],
         "subtotal_paise": quote.subtotal,
         "discount_paise": quote.discount,
         "shipping_paise": quote.shipping,
@@ -237,7 +150,6 @@ def record_status(
     order: Order | uuid.UUID,
     to_status: str,
     *,
-    seller_order: SellerOrder | None = None,
     from_status: str | None = None,
     actor: User | None = None,
     actor_role: str = "system",
@@ -246,7 +158,6 @@ def record_status(
     session.add(
         OrderStatusHistory(
             order_id=order.id if isinstance(order, Order) else order,
-            seller_order_id=seller_order.id if seller_order else None,
             from_status=from_status,
             to_status=to_status,
             actor_user_id=actor.id if actor else None,
@@ -256,79 +167,28 @@ def record_status(
     )
 
 
-def set_seller_order_status(
+def set_status(
     session: AsyncSession,
-    so: SellerOrder,
+    order: Order,
     to_status: str,
     *,
     actor: User | None = None,
     actor_role: str = "system",
     note: str | None = None,
 ) -> None:
-    if so.status == to_status:
+    if order.status == to_status:
         return
-    prev = so.status
-    so.status = to_status
-    record_status(
-        session,
-        so.order_id,
-        to_status,
-        seller_order=so,
-        from_status=prev,
-        actor=actor,
-        actor_role=actor_role,
-        note=note,
-    )
-
-
-def derive_order_status(order: Order) -> str:
-    """Customer-facing status, derived from the seller sub-orders."""
-    statuses = [so.status for so in order.seller_orders]
-    live = [s for s in statuses if s not in ("cancelled", "rejected")]
-    if not live:
-        return "cancelled"
-    if all(s == "pending_payment" for s in live):
-        return "pending_payment"
-    done = ("delivered", "return_requested", "returned", "refunded")
-    shipped = ("shipped", *done)
-    if all(s in done for s in live):
-        return "delivered"
-    if any(s in done for s in live):
-        return "partially_delivered"
-    if all(s in shipped for s in live):
-        return "shipped"
-    if any(s in shipped for s in live):
-        return "partially_shipped"
-    if any(s in ("accepted", "processing", "ready_to_ship") for s in live):
-        return "processing"
-    return "placed"
-
-
-def refresh_order_status(
-    session: AsyncSession, order: Order, *, actor: User | None = None, actor_role="system"
-) -> None:
-    new = derive_order_status(order)
-    if new != order.status:
-        prev = order.status
-        order.status = new
-        record_status(session, order, new, from_status=prev, actor=actor, actor_role=actor_role)
+    prev = order.status
+    order.status = to_status
+    record_status(session, order, to_status, from_status=prev, actor=actor, actor_role=actor_role, note=note)
 
 
 # ---------------------------------------------------------------- placing orders
 
 
-def _suffix(i: int) -> str:
-    letters = ""
-    i += 1
-    while i:
-        i, r = divmod(i - 1, 26)
-        letters = chr(65 + r) + letters
-    return letters
-
-
 async def _next_order_number(session: AsyncSession) -> str:
     n = await session.scalar(text("SELECT nextval('order_number_seq')"))
-    return f"CAL-{datetime.now(UTC).year}-{n:06d}"
+    return f"YQ-{datetime.now(UTC).year}-{n:06d}"
 
 
 async def find_by_idempotency_key(session: AsyncSession, user: User, key: str) -> Order | None:
@@ -347,7 +207,7 @@ async def place_order(
     note: str | None,
     idempotency_key: str,
 ) -> Order:
-    """Create the order, its seller sub-orders and items, and reserve stock. Caller commits."""
+    """Create the order and its items and reserve stock. Caller commits."""
     priced = await price_items(session, list(cart.items))
     if not priced:
         raise ValidationFailed("Your cart is empty", code="cart_empty")
@@ -391,55 +251,30 @@ async def place_order(
     await session.flush()
 
     reserve_lines: list[inventory.ReserveLine] = []
-    for idx, g in enumerate(quote.groups):
-        so = SellerOrder(
+    for ql in quote.lines:
+        p = ql.priced
+        img = p.product.images[0].storage_key if p.product.images else None
+        item = OrderItem(
             order_id=order.id,
-            seller_id=g.seller.id,
-            sub_order_number=f"{number}-{_suffix(idx)}",
-            status="pending_payment",
-            subtotal_paise=g.subtotal,
-            discount_paise=g.discount,
-            seller_discount_paise=g.seller_discount,
-            shipping_paise=g.shipping,
-            tax_paise=g.tax,
-            total_paise=g.total,
-            commission_rate_bps=g.commission_rate_bps,
-            commission_paise=g.commission,
-            tcs_paise=g.tcs,
-            tds_paise=g.tds,
-            seller_net_paise=g.seller_net,
-            store_name=g.store.name,
-            store_slug=g.store.slug,
+            product_id=p.product.id,
+            variant_id=p.variant.id,
+            product_title=p.product.title,
+            product_slug=p.product.slug,
+            variant_title=p.variant.title,
+            sku=p.variant.sku,
+            image_key=img,
+            hsn_code=p.product.hsn_code,
+            tax_rate_bps=p.product.tax_rate_bps or 0,
+            unit_price_paise=p.unit_price_paise,
+            quantity=p.quantity,
+            line_total_paise=p.line_total_paise,
+            discount_paise=ql.discount,
+            tax_paise=ql.tax,
+            customization=p.customization_display,
         )
-        session.add(so)
+        session.add(item)
         await session.flush()
-        for ql in g.lines:
-            p = ql.priced
-            img = p.product.images[0].storage_key if p.product.images else None
-            item = OrderItem(
-                order_id=order.id,
-                seller_order_id=so.id,
-                product_id=p.product.id,
-                variant_id=p.variant.id,
-                product_title=p.product.title,
-                product_slug=p.product.slug,
-                variant_title=p.variant.title,
-                sku=p.variant.sku,
-                image_key=img,
-                hsn_code=p.product.hsn_code,
-                tax_rate_bps=p.product.tax_rate_bps or 0,
-                unit_price_paise=p.unit_price_paise,
-                quantity=p.quantity,
-                line_total_paise=p.line_total_paise,
-                discount_paise=ql.discount,
-                seller_discount_paise=ql.seller_discount,
-                tax_paise=ql.tax,
-                commission_paise=ql.commission,
-                customization=p.customization_display,
-            )
-            session.add(item)
-            await session.flush()
-            reserve_lines.append(inventory.ReserveLine(p.variant.id, p.quantity, item.id))
+        reserve_lines.append(inventory.ReserveLine(p.variant.id, p.quantity, item.id))
 
     ttl = timedelta(minutes=settings.checkout_reservation_minutes) if payment_method == "razorpay" else None
     reservations = await inventory.reserve(
@@ -459,7 +294,7 @@ async def place_order(
 
     if payment_method == "cod":
         await inventory.commit_reservations(session, reservations)
-        await _mark_placed(session, order, payment_status="cod_pending", accrue=False)
+        await _mark_placed(session, order, payment_status="cod_pending")
     else:
         order.payment_expires_at = datetime.now(UTC) + ttl
 
@@ -470,26 +305,12 @@ async def place_order(
     return order
 
 
-async def _mark_placed(session: AsyncSession, order: Order, *, payment_status: str, accrue: bool) -> None:
-    await session.refresh(order, ["seller_orders", "items"])
+async def _mark_placed(session: AsyncSession, order: Order, *, payment_status: str) -> None:
+    await session.refresh(order, ["items"])
     order.payment_status = payment_status
     order.placed_at = datetime.now(UTC)
     order.payment_expires_at = None
-    prev = order.status
-    order.status = "placed"
-    record_status(session, order, "placed", from_status=prev)
-    for so in order.seller_orders:
-        set_seller_order_status(session, so, "awaiting_acceptance")
-        if accrue:
-            await mark_accrued(session, so)
-        emit(
-            session,
-            "seller_order.placed",
-            "seller_order",
-            so.id,
-            seller_order_id=so.id,
-            seller_id=so.seller_id,
-        )
+    set_status(session, order, "confirmed")
     await session.execute(
         update(CouponRedemption).where(CouponRedemption.order_id == order.id).values(status="confirmed")
     )
@@ -517,7 +338,7 @@ class CannotFulfilPayment(Conflict):
 
 
 async def mark_paid(session: AsyncSession, order: Order) -> bool:
-    """Move a locked, pending order to placed after captured payment. Idempotent.
+    """Move a locked, pending order to confirmed after captured payment. Idempotent.
 
     If the reservation already expired (payment arrived late), stock is reserved again; if that
     fails, raises LateStockFailure so the caller refunds the payment.
@@ -550,16 +371,13 @@ async def mark_paid(session: AsyncSession, order: Order) -> bool:
         # Expired order revived by a late payment.
         order.cancelled_at = None
         order.cancel_reason = None
-        for so in order.seller_orders:
-            so.status = "pending_payment"
-            so.cancelled_at = None
         for item in order.items:
             item.status = "active"
         await session.execute(
             update(CouponRedemption).where(CouponRedemption.order_id == order.id).values(status="pending")
         )
         order.status = "pending_payment"
-    await _mark_placed(session, order, payment_status="paid", accrue=True)
+    await _mark_placed(session, order, payment_status="paid")
     return True
 
 
@@ -575,9 +393,6 @@ async def cancel_unpaid(session: AsyncSession, order: Order, *, reason: str, pay
     order.cancelled_at = now
     order.cancel_reason = reason
     order.payment_expires_at = None
-    for so in order.seller_orders:
-        set_seller_order_status(session, so, "cancelled", note=reason)
-        so.cancelled_at = now
     for item in order.items:
         item.status = "cancelled"
     await session.execute(

@@ -21,7 +21,6 @@ from app.modules.cart.models import Cart, CartItem
 from app.modules.catalog.models import Product, ProductCustomField, ProductVariant
 from app.modules.identity.models import User
 from app.modules.inventory.models import Inventory
-from app.modules.sellers.models import SellerProfile, SellerStore
 
 CART_COOKIE = "cart_token"
 MAX_LINE_QTY = 20
@@ -70,8 +69,6 @@ class PricedLine:
     item_id: uuid.UUID | None
     product: Product
     variant: ProductVariant
-    store: SellerStore
-    seller: SellerProfile
     quantity: int
     unit_price_paise: int
     customization: dict
@@ -94,10 +91,8 @@ async def price_items(session: AsyncSession, items: list[CartItem]) -> list[Pric
     variant_ids = [i.variant_id for i in items]
     rows = (
         await session.execute(
-            select(ProductVariant, Product, SellerStore, SellerProfile, Inventory)
+            select(ProductVariant, Product, Inventory)
             .join(Product, Product.id == ProductVariant.product_id)
-            .join(SellerProfile, SellerProfile.id == Product.seller_id)
-            .join(SellerStore, SellerStore.seller_id == SellerProfile.id)
             .outerjoin(Inventory, Inventory.variant_id == ProductVariant.id)
             .where(ProductVariant.id.in_(variant_ids))
         )
@@ -108,14 +103,9 @@ async def price_items(session: AsyncSession, items: list[CartItem]) -> list[Pric
         row = by_variant.get(item.variant_id)
         if row is None:
             continue
-        variant, product, store, seller, inv = row
+        variant, product, inv = row
         issues = []
-        if (
-            product.status != "active"
-            or product.deleted_at
-            or seller.status != "approved"
-            or not variant.is_active
-        ):
+        if product.status != "active" or product.deleted_at or not variant.is_active:
             issues.append("This item is no longer available")
         available = inv.available if inv else 0
         if available is not None and available < item.quantity:
@@ -130,8 +120,6 @@ async def price_items(session: AsyncSession, items: list[CartItem]) -> list[Pric
                 item_id=item.id,
                 product=product,
                 variant=variant,
-                store=store,
-                seller=seller,
                 quantity=item.quantity,
                 unit_price_paise=variant.price_paise + extra,
                 customization=clean,
@@ -213,9 +201,6 @@ def line_out(line: PricedLine) -> dict:
         "variant_title": line.variant.title,
         "sku": line.variant.sku,
         "image_url": public_url(img.storage_key) if img else None,
-        "store_name": line.store.name,
-        "store_slug": line.store.slug,
-        "seller_id": line.seller.id,
         "quantity": line.quantity,
         "unit_price_paise": line.unit_price_paise,
         "compare_at_price_paise": line.variant.compare_at_price_paise,

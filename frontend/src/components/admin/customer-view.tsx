@@ -66,7 +66,7 @@ export function AdminCustomerView({ userId }: { userId: string }) {
             rows={u.orders}
             rowKey={(o) => o.id}
             columns={[
-              { header: "Order", cell: (o) => <Link href={`/admin/orders/${o.id}`} className="font-medium hover:text-emerald">{o.order_number}</Link> },
+              { header: "Order", cell: (o) => <Link href={`/admin/orders/${o.id}`} className="font-medium hover:text-burgundy">{o.order_number}</Link> },
               { header: "Placed", cell: (o) => fmtDateTime(o.created_at) },
               { header: "Status", cell: (o) => <StatusBadge status={o.status} /> },
               { header: "Payment", cell: (o) => <StatusBadge status={o.payment_status} /> },

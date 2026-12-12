@@ -13,12 +13,12 @@ const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: {
-    default: "Qalam: Calligraphy & Islamic Wall Art Marketplace",
-    template: "%s · Qalam",
+    default: "YAQUT: Arabic, Urdu & Quranic Calligraphy",
+    template: "%s · YAQUT",
   },
   description:
-    "Handmade Arabic, Urdu, Islamic and Quranic calligraphy from independent artists. Wall art, boards, frames and custom commissions.",
-  openGraph: { type: "website", siteName: "Qalam" },
+    "Arabic, Islamic, Urdu and Quranic calligraphy from YAQUT, Aligarh: wall art, wooden and canvas pieces, and personalised calligraphy gifts.",
+  openGraph: { type: "website", siteName: "YAQUT" },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

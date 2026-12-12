@@ -91,7 +91,7 @@ export default function CheckoutPage() {
 
   if (quote.isLoading || addresses.isLoading) return <div className="flex min-h-[50vh] items-center justify-center"><Spinner /></div>;
   if (quote.isError) return <div className="mx-auto max-w-3xl px-4 py-16"><ErrorState error={quote.error} retry={() => quote.refetch()} /></div>;
-  if (!q?.groups.length)
+  if (!q?.items.length)
     return (
       <div className="mx-auto max-w-3xl px-4 py-16">
         <EmptyState icon={ShoppingBag} title="Nothing to check out" description="Your cart is empty."
@@ -110,7 +110,7 @@ export default function CheckoutPage() {
 
       {me?.email_verified === false && (
         <div className="mb-6 border border-gold/40 bg-gold/10 p-4 text-sm">
-          Please verify <strong>{me.email}</strong> before placing an order. <Link href="/account" className="text-emerald underline">Resend the email</Link>
+          Please verify <strong>{me.email}</strong> before placing an order. <Link href="/account" className="text-burgundy underline">Resend the email</Link>
         </div>
       )}
 
@@ -123,13 +123,13 @@ export default function CheckoutPage() {
               <Button variant="outline" size="sm" className="rounded-full" onClick={() => setAdding(true)}><Plus /> New address</Button>
             </div>
             {!addresses.data?.length ? (
-              <button onClick={() => setAdding(true)} className="flex w-full flex-col items-center gap-2 border border-dashed bg-paper p-8 text-sm text-muted-foreground hover:border-emerald">
+              <button onClick={() => setAdding(true)} className="flex w-full flex-col items-center gap-2 border border-dashed bg-paper p-8 text-sm text-muted-foreground hover:border-burgundy">
                 <MapPin className="size-6 text-gold" /> Add a delivery address to continue
               </button>
             ) : (
               <div className="grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Delivery address">
                 {addresses.data.map((a) => (
-                  <label key={a.id} className={cn("cursor-pointer border bg-card p-4 text-sm transition-colors", addressId === a.id ? "border-emerald ring-1 ring-emerald" : "hover:border-ink/30")}>
+                  <label key={a.id} className={cn("cursor-pointer border bg-card p-4 text-sm transition-colors", addressId === a.id ? "border-burgundy ring-1 ring-burgundy" : "hover:border-ink/30")}>
                     <input type="radio" name="address" className="sr-only" checked={addressId === a.id} onChange={() => setAddressId(a.id)} />
                     <span className="mb-1 flex items-center gap-2 font-medium">
                       {a.full_name}{a.label && <span className="text-xs font-normal text-muted-foreground">· {a.label}</span>}
@@ -154,7 +154,7 @@ export default function CheckoutPage() {
               />
               <PayOption
                 id="cod" current={method} onSelect={setMethod} disabled={!q.cod_available}
-                icon={Banknote} title="Cash on delivery" detail="Pay each artist's courier when your parcel arrives"
+                icon={Banknote} title="Cash on delivery" detail="Pay the courier in cash when your order arrives"
                 reason={q.cod_available ? null : q.cod_reason}
               />
             </div>
@@ -165,14 +165,9 @@ export default function CheckoutPage() {
           <section aria-labelledby="review-h">
             <h2 id="review-h" className="display mb-4 text-2xl"><span className="text-gold">3.</span> Review items</h2>
             <div className="grid gap-6">
-              {q.groups.map((g) => (
-                <div key={g.seller_id} className="border bg-card">
-                  <div className="flex items-center justify-between border-b px-4 py-3 text-sm">
-                    <span>Shipped by <Link href={`/artists/${g.store_slug}`} className="font-medium hover:underline">{g.store_name}</Link></span>
-                    <span className="text-muted-foreground">{g.shipping_paise ? `Shipping ${money(g.shipping_paise)}` : "Free shipping"}</span>
-                  </div>
+              <div className="border bg-card">
                   <ul className="divide-y">
-                    {g.items.map((l) => (
+                    {q.items.map((l) => (
                       <li key={l.id} className="flex gap-4 p-4">
                         <div className="relative aspect-[4/5] w-16 shrink-0 overflow-hidden bg-muted">
                           {l.image_url && <Image src={l.image_url} alt="" fill sizes="64px" className="object-cover" unoptimized />}
@@ -188,16 +183,15 @@ export default function CheckoutPage() {
                         </div>
                         <div className="text-right text-sm">
                           <p>{money(l.line_total_paise)}</p>
-                          {l.discount_paise > 0 && <p className="text-emerald">−{money(l.discount_paise)}</p>}
+                          {l.discount_paise > 0 && <p className="text-burgundy">−{money(l.discount_paise)}</p>}
                         </div>
                       </li>
                     ))}
                   </ul>
-                </div>
-              ))}
+              </div>
             </div>
             <label className="mt-6 block text-sm">
-              <span className="mb-1.5 block font-medium">Note for the artists (optional)</span>
+              <span className="mb-1.5 block font-medium">Order note (optional)</span>
               <Textarea value={note} onChange={(e) => setNote(e.target.value)} maxLength={1000} rows={3} placeholder="Gift message, delivery instructions…" />
             </label>
           </section>
@@ -207,8 +201,8 @@ export default function CheckoutPage() {
         <aside className="h-fit space-y-4 bg-ivory p-6 lg:sticky lg:top-28">
           <h2 className="display text-2xl">Order summary</h2>
           {q.coupon_code ? (
-            <div className="flex items-center justify-between border border-emerald/30 bg-emerald/5 px-3 py-2 text-sm">
-              <span className="flex items-center gap-2"><Tag className="size-4 text-emerald" /> {q.coupon_code}</span>
+            <div className="flex items-center justify-between border border-burgundy/30 bg-burgundy/5 px-3 py-2 text-sm">
+              <span className="flex items-center gap-2"><Tag className="size-4 text-burgundy" /> {q.coupon_code}</span>
               <button aria-label="Remove coupon" onClick={() => removeCoupon.mutate()} className="text-muted-foreground hover:text-destructive"><X className="size-4" /></button>
             </div>
           ) : (
@@ -220,8 +214,8 @@ export default function CheckoutPage() {
           {q.coupon_error && <p className="text-xs text-destructive">{q.coupon_error}</p>}
           <dl className="space-y-2 text-sm">
             <Row label="Subtotal" value={money(q.subtotal_paise)} />
-            {q.discount_paise > 0 && <Row label="Discount" value={`−${money(q.discount_paise)}`} className="text-emerald" />}
-            <Row label={`Shipping${q.groups.length > 1 ? ` (${q.groups.length} parcels)` : ""}`} value={q.shipping_paise ? money(q.shipping_paise) : "Free"} />
+            {q.discount_paise > 0 && <Row label="Discount" value={`−${money(q.discount_paise)}`} className="text-burgundy" />}
+            <Row label="Shipping" value={q.shipping_paise ? money(q.shipping_paise) : "Free"} />
             <div className="gold-rule my-3" />
             <Row label="Total" value={money(q.total_paise)} className="text-base font-medium" />
             {q.tax_paise > 0 && <p className="text-xs text-muted-foreground">Includes {money(q.tax_paise)} GST</p>}
@@ -237,7 +231,7 @@ export default function CheckoutPage() {
             {method === "cod" ? "Place order" : `Pay ${money(q.total_paise)}`}
           </Button>
           <p className="text-center text-xs text-muted-foreground">
-            {q.groups.length > 1 ? `You'll get one order with ${q.groups.length} parcels, one from each artist.` : "Payments are processed securely by Razorpay."}
+            {method === "cod" ? "Keep the exact amount ready for the courier." : "Payments are processed securely by Razorpay."}
           </p>
         </aside>
       </div>
@@ -274,9 +268,9 @@ function PayOption({
   return (
     <label className={cn("flex items-start gap-4 border bg-card p-4 text-sm transition-colors",
       disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer hover:border-ink/30",
-      current === id && !disabled && "border-emerald ring-1 ring-emerald")}>
+      current === id && !disabled && "border-burgundy ring-1 ring-burgundy")}>
       <input type="radio" name="payment" className="sr-only" disabled={disabled} checked={current === id} onChange={() => onSelect(id)} />
-      <Icon className="mt-0.5 size-5 text-emerald" />
+      <Icon className="mt-0.5 size-5 text-burgundy" />
       <span>
         <span className="block font-medium">{title}</span>
         <span className="block text-muted-foreground">{reason ?? detail}</span>

@@ -31,10 +31,10 @@ export function VerifyEmail() {
   return (
     <div className="space-y-6 text-center">
       <h1 className="display text-4xl">Email verification</h1>
-      {state === "pending" && <Loader2 className="mx-auto animate-spin text-emerald" />}
+      {state === "pending" && <Loader2 className="mx-auto animate-spin text-burgundy" />}
       {state === "ok" && <p className="text-muted-foreground">Thank you. Your email address is verified.</p>}
       {state === "error" && <p className="text-destructive">{message}</p>}
-      <Link href="/account" className="inline-block text-emerald hover:underline">
+      <Link href="/account" className="inline-block text-burgundy hover:underline">
         Go to my account
       </Link>
     </div>

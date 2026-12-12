@@ -1,6 +1,6 @@
 """Shipping provider adapters.
 
-Only the `manual` provider is active: the seller books the courier themselves and enters the
+Only the `manual` provider is active: YAQUT books the courier itself and enters the
 carrier and tracking number, and updates delivery status. Aggregators such as Shiprocket or
 Delhivery plug in here by implementing `ShippingProvider` once their API credentials exist;
 nothing is simulated.
@@ -28,7 +28,7 @@ class ShipmentBooking:
 class ShippingProvider(Protocol):
     code: str
     label: str
-    seller_updates_status: bool
+    staff_updates_status: bool
 
     async def book(self, req: ShipmentRequest) -> ShipmentBooking: ...
 
@@ -47,7 +47,7 @@ KNOWN_CARRIERS = {
 class ManualProvider:
     code = "manual"
     label = "Self-ship (enter tracking)"
-    seller_updates_status = True
+    staff_updates_status = True
 
     async def book(self, req: ShipmentRequest) -> ShipmentBooking:
         url = req.tracking_url

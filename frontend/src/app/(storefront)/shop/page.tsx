@@ -4,7 +4,7 @@ import { ProductListing } from "@/components/commerce/product-listing";
 
 export const metadata: Metadata = {
   title: "Shop all calligraphy",
-  description: "Browse handmade Arabic, Urdu, Islamic and Quranic calligraphy from independent artists.",
+  description: "Browse Arabic, Urdu, Islamic and Quranic calligraphy from YAQUT: wall art, wooden and canvas pieces, and personalised gifts.",
 };
 
 export default function ShopPage() {

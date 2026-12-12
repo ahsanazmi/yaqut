@@ -1,22 +1,23 @@
+"""Admin catalogue management (products, images, stock settings, categories) and public categories."""
+
 import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, select
 from starlette.concurrency import run_in_threadpool
 
-from app.api.deps import DB, CurrentUser, require_permission
+from app.api.deps import DB, require_permission
 from app.core.errors import Conflict, NotFound, ValidationFailed
 from app.core.pagination import Page, PageParams, paginate
 from app.core.storage import upload_public_image
 from app.modules.catalog import service
-from app.modules.catalog.models import Category, Product, ProductImage
+from app.modules.catalog.models import Category, Product, ProductImage, ProductVariant
 from app.modules.catalog.schemas import (
     CategoryIn,
     CategoryOut,
     ImageAltIn,
     ImageOrderIn,
-    ModerationIn,
     ProductCard,
     ProductIn,
     ProductOut,
@@ -25,60 +26,62 @@ from app.modules.catalog.schemas import (
 )
 from app.modules.identity.models import User
 from app.modules.inventory import service as inventory
-from app.modules.inventory.models import Inventory
-from app.modules.notifications.service import notify
+from app.modules.inventory.models import Inventory, InventoryMovement
 from app.modules.platform.service import audit, emit
-from app.modules.sellers.models import SellerProfile, SellerStore
-from app.modules.sellers.router import ActiveSeller
 
-seller_router = APIRouter(prefix="/seller", tags=["seller: catalog"])
-admin_router = APIRouter(prefix="/admin", tags=["admin: catalog"])
+admin_router = APIRouter(prefix="/admin", tags=["admin: catalogue"])
 public_router = APIRouter(tags=["catalog"])
+
+ProductManager = Annotated[User, Depends(require_permission("products:manage"))]
+StockManager = Annotated[User, Depends(require_permission("inventory:manage"))]
 
 MAX_IMAGES = 10
 
 
-async def _out(session, product: Product, seller_view: bool = True) -> ProductOut:
+async def _out(session, product: Product) -> ProductOut:
     await session.refresh(product)  # reload server-side defaults (updated_at) and eager relationships
     inv = await service.inventory_for(session, [product])
-    return service.product_out(product, inv, seller_view=seller_view)
+    return service.product_out(product, inv, admin_view=True)
 
 
-# ------------------------------ seller: products ------------------------------
+# ------------------------------ products ------------------------------
 
 
-@seller_router.get("/products", response_model=Page[ProductCard])
-async def list_my_products(
-    seller: ActiveSeller,
+@admin_router.get("/products", response_model=Page[ProductCard], summary="List products")
+async def list_products(
     session: DB,
+    _: ProductManager,
     params: Annotated[PageParams, Depends()],
-    status: str | None = None,
+    status: str | None = Query(default=None, description="draft | active | inactive"),
     q: str | None = Query(default=None, max_length=100),
+    category_id: int | None = None,
+    featured: bool | None = None,
 ):
-    stmt = (
-        select(Product)
-        .where(Product.seller_id == seller.id, Product.deleted_at.is_(None))
-        .order_by(Product.updated_at.desc())
-    )
+    stmt = select(Product).where(Product.deleted_at.is_(None)).order_by(Product.updated_at.desc())
     if status:
         stmt = stmt.where(Product.status == status)
+    if category_id:
+        stmt = stmt.where(Product.category_id == category_id)
+    if featured is not None:
+        stmt = stmt.where(Product.is_featured.is_(featured))
     if q:
-        stmt = stmt.where(Product.title.ilike(f"%{q}%"))
+        like = f"%{q.strip()}%"
+        sku_match = select(ProductVariant.product_id).where(ProductVariant.sku.ilike(like))
+        stmt = stmt.where(Product.title.ilike(like) | Product.id.in_(sku_match))
     rows, total = await paginate(session, stmt, params)
     inv = await service.inventory_for(session, list(rows))
     return Page(
-        items=[service.product_card(p, inv, seller_view=True) for p in rows],
+        items=[service.product_card(p, inv, admin_view=True) for p in rows],
         total=total,
         page=params.page,
         page_size=params.page_size,
     )
 
 
-@seller_router.post("/products", response_model=ProductOut, status_code=201)
-async def create_product(
-    data: ProductIn, seller: ActiveSeller, user: CurrentUser, session: DB, request: Request
-):
-    product = await service.create_product(session, seller, data, user.id)
+@admin_router.post("/products", response_model=ProductOut, status_code=201, summary="Create a product")
+async def create_product(data: ProductIn, user: ProductManager, session: DB, request: Request):
+    """Creates a **draft**. Opening stock given per variant is recorded as an inventory movement."""
+    product = await service.create_product(session, data, user.id)
     audit(
         session,
         actor=user,
@@ -91,22 +94,18 @@ async def create_product(
     return await _out(session, product)
 
 
-@seller_router.get("/products/{product_id}", response_model=ProductOut)
-async def get_my_product(product_id: uuid.UUID, seller: ActiveSeller, session: DB):
-    return await _out(session, await service.get_seller_product(session, seller.id, product_id))
+@admin_router.get("/products/{product_id}", response_model=ProductOut)
+async def get_product(product_id: uuid.UUID, _: ProductManager, session: DB):
+    return await _out(session, await service.get_product(session, product_id))
 
 
-@seller_router.put("/products/{product_id}", response_model=ProductOut)
-async def update_my_product(
-    product_id: uuid.UUID,
-    data: ProductIn,
-    seller: ActiveSeller,
-    user: CurrentUser,
-    session: DB,
-    request: Request,
+@admin_router.put("/products/{product_id}", response_model=ProductOut, summary="Update a product")
+async def update_product(
+    product_id: uuid.UUID, data: ProductIn, user: ProductManager, session: DB, request: Request
 ):
-    product = await service.get_seller_product(session, seller.id, product_id)
-    await service.update_product(session, product, seller, data, user.id)
+    """Stock quantities are not changed here; use the stock adjustment endpoint (with a reason)."""
+    product = await service.get_product(session, product_id)
+    await service.update_product(session, product, data, user.id)
     emit(session, "product.updated", "product", product.id, product_id=product.id)
     audit(
         session,
@@ -120,11 +119,9 @@ async def update_my_product(
     return await _out(session, product)
 
 
-@seller_router.delete("/products/{product_id}", status_code=204)
-async def delete_my_product(
-    product_id: uuid.UUID, seller: ActiveSeller, user: CurrentUser, session: DB, request: Request
-):
-    product = await service.get_seller_product(session, seller.id, product_id)
+@admin_router.delete("/products/{product_id}", status_code=204, summary="Archive a product")
+async def archive_product(product_id: uuid.UUID, user: ProductManager, session: DB, request: Request):
+    product = await service.get_product(session, product_id)
     service.archive(product)
     emit(session, "product.archived", "product", product.id, product_id=product.id)
     audit(
@@ -138,45 +135,53 @@ async def delete_my_product(
     await session.commit()
 
 
-@seller_router.post("/products/{product_id}/submit", response_model=ProductOut)
-async def submit_product(product_id: uuid.UUID, seller: ActiveSeller, session: DB):
-    product = await service.get_seller_product(session, seller.id, product_id)
-    await service.submit_for_review(product)
-    emit(session, "product.submitted", "product", product.id, product_id=product.id)
-    await session.commit()
-    return await _out(session, product)
-
-
-async def _toggle(product_id: uuid.UUID, active: bool, seller, session) -> ProductOut:
-    product = await service.get_seller_product(session, seller.id, product_id)
-    service.set_active(product, active)
+@admin_router.post("/products/{product_id}/publish", response_model=ProductOut)
+async def publish_product(product_id: uuid.UUID, user: ProductManager, session: DB, request: Request):
+    product = await service.get_product(session, product_id)
+    service.publish(product)
     emit(session, "product.updated", "product", product.id, product_id=product.id)
+    audit(
+        session,
+        actor=user,
+        action="product.publish",
+        entity_type="product",
+        entity_id=product.id,
+        request=request,
+    )
     await session.commit()
     return await _out(session, product)
 
 
-@seller_router.post("/products/{product_id}/publish", response_model=ProductOut)
-async def publish_product(product_id: uuid.UUID, seller: ActiveSeller, session: DB):
-    return await _toggle(product_id, True, seller, session)
+@admin_router.post("/products/{product_id}/unpublish", response_model=ProductOut)
+async def unpublish_product(product_id: uuid.UUID, user: ProductManager, session: DB, request: Request):
+    product = await service.get_product(session, product_id)
+    service.unpublish(product)
+    emit(session, "product.updated", "product", product.id, product_id=product.id)
+    audit(
+        session,
+        actor=user,
+        action="product.unpublish",
+        entity_type="product",
+        entity_id=product.id,
+        request=request,
+    )
+    await session.commit()
+    return await _out(session, product)
 
 
-@seller_router.post("/products/{product_id}/unpublish", response_model=ProductOut)
-async def unpublish_product(product_id: uuid.UUID, seller: ActiveSeller, session: DB):
-    return await _toggle(product_id, False, seller, session)
+# ------------------------------ images ------------------------------
 
 
-# ------------------------------ seller: images ------------------------------
-
-
-@seller_router.post("/products/{product_id}/images", response_model=ProductOut, status_code=201)
+@admin_router.post("/products/{product_id}/images", response_model=ProductOut, status_code=201)
 async def upload_image(
     product_id: uuid.UUID,
-    seller: ActiveSeller,
+    _: ProductManager,
     session: DB,
     file: Annotated[UploadFile, File()],
     alt_text: str | None = None,
 ):
-    product = await service.get_seller_product(session, seller.id, product_id)
+    """JPEG/PNG/WebP, decoded and re-encoded to WebP (metadata stripped)."""
+    product = await service.get_product(session, product_id)
     if len(product.images) >= MAX_IMAGES:
         raise ValidationFailed(f"A product can have at most {MAX_IMAGES} images")
     stored = await run_in_threadpool(upload_public_image, await file.read(), f"products/{product.id}")
@@ -193,9 +198,9 @@ async def upload_image(
     return await _out(session, product)
 
 
-@seller_router.delete("/products/{product_id}/images/{image_id}", response_model=ProductOut)
-async def delete_image(product_id: uuid.UUID, image_id: uuid.UUID, seller: ActiveSeller, session: DB):
-    product = await service.get_seller_product(session, seller.id, product_id)
+@admin_router.delete("/products/{product_id}/images/{image_id}", response_model=ProductOut)
+async def delete_image(product_id: uuid.UUID, image_id: uuid.UUID, _: ProductManager, session: DB):
+    product = await service.get_product(session, product_id)
     img = next((i for i in product.images if i.id == image_id), None)
     if img is None:
         raise NotFound()
@@ -206,9 +211,9 @@ async def delete_image(product_id: uuid.UUID, image_id: uuid.UUID, seller: Activ
     return await _out(session, product)
 
 
-@seller_router.put("/products/{product_id}/images/order", response_model=ProductOut)
-async def reorder_images(product_id: uuid.UUID, data: ImageOrderIn, seller: ActiveSeller, session: DB):
-    product = await service.get_seller_product(session, seller.id, product_id)
+@admin_router.put("/products/{product_id}/images/order", response_model=ProductOut)
+async def reorder_images(product_id: uuid.UUID, data: ImageOrderIn, _: ProductManager, session: DB):
+    product = await service.get_product(session, product_id)
     by_id = {i.id: i for i in product.images}
     if set(data.image_ids) != set(by_id):
         raise ValidationFailed("Provide every image id exactly once")
@@ -218,11 +223,11 @@ async def reorder_images(product_id: uuid.UUID, data: ImageOrderIn, seller: Acti
     return await _out(session, product)
 
 
-@seller_router.patch("/products/{product_id}/images/{image_id}", response_model=ProductOut)
+@admin_router.patch("/products/{product_id}/images/{image_id}", response_model=ProductOut)
 async def update_image(
-    product_id: uuid.UUID, image_id: uuid.UUID, data: ImageAltIn, seller: ActiveSeller, session: DB
+    product_id: uuid.UUID, image_id: uuid.UUID, data: ImageAltIn, _: ProductManager, session: DB
 ):
-    product = await service.get_seller_product(session, seller.id, product_id)
+    product = await service.get_product(session, product_id)
     img = next((i for i in product.images if i.id == image_id), None)
     if img is None:
         raise NotFound()
@@ -231,26 +236,30 @@ async def update_image(
     return await _out(session, product)
 
 
-# ------------------------------ seller: inventory ------------------------------
+# ------------------------------ stock ------------------------------
 
 
-@seller_router.patch("/variants/{variant_id}/stock", response_model=VariantOut)
+@admin_router.patch(
+    "/variants/{variant_id}/stock", response_model=VariantOut, summary="Adjust stock (with reason)"
+)
 async def adjust_stock(
-    variant_id: uuid.UUID, data: StockAdjustIn, seller: ActiveSeller, user: CurrentUser, session: DB
+    variant_id: uuid.UUID, data: StockAdjustIn, user: StockManager, session: DB, request: Request
 ):
-    from app.modules.catalog.models import ProductVariant
-
+    """Set the counted quantity (`on_hand`) or apply a `delta`. Every change is written to the
+    inventory ledger with the reason and the person who made it; stock can never go negative or
+    below what open orders have reserved."""
     variant = await session.get(ProductVariant, variant_id)
-    if variant is None or variant.seller_id != seller.id:
+    if variant is None:
         raise NotFound("Variant not found")
     if (
         data.on_hand is None
         and data.delta is None
         and data.tracking_mode is None
         and data.low_stock_threshold is None
-        and data.channel_buffer is None
     ):
         raise ValidationFailed("Nothing to change")
+    before = await session.get(Inventory, variant_id)
+    before_qty = before.on_hand if before else None
     inv = await inventory.adjust_stock(
         session,
         variant_id,
@@ -258,24 +267,113 @@ async def adjust_stock(
         delta=data.delta,
         tracking_mode=data.tracking_mode,
         low_stock_threshold=data.low_stock_threshold,
-        channel_buffer=data.channel_buffer,
         actor_id=user.id,
         note=data.note,
+        reason="stock_count" if data.on_hand is not None else "manual_adjust",
+    )
+    audit(
+        session,
+        actor=user,
+        action="inventory.adjust",
+        entity_type="variant",
+        entity_id=variant_id,
+        before={"on_hand": before_qty},
+        after={"on_hand": inv.on_hand, "note": data.note},
+        request=request,
     )
     await session.commit()
-    return service.variant_out(variant, inv, seller_view=True)
+    return service.variant_out(variant, inv, admin_view=True)
 
 
-@seller_router.get("/inventory/low-stock")
-async def low_stock(seller: ActiveSeller, session: DB):
-    from app.modules.catalog.models import ProductVariant
+def _stock_row(v, title, pid, inv) -> dict:
+    return {
+        "variant_id": v.id,
+        "product_id": pid,
+        "product_title": title,
+        "variant_title": v.title,
+        "sku": v.sku,
+        "tracking_mode": inv.tracking_mode,
+        "on_hand": inv.on_hand,
+        "reserved": inv.reserved,
+        "available": inv.on_hand - inv.reserved,
+        "low_stock_threshold": inv.low_stock_threshold,
+    }
 
+
+@admin_router.get("/inventory", summary="Stock levels for every variant")
+async def list_inventory(
+    _: StockManager,
+    session: DB,
+    params: Annotated[PageParams, Depends()],
+    q: str | None = Query(default=None, max_length=100),
+    level: str = Query(default="all", pattern="^(all|low|out)$"),
+):
+    """`level=low` is at or below the reorder threshold; `level=out` is nothing available."""
+    available = Inventory.on_hand - Inventory.reserved
+    stmt = (
+        select(ProductVariant, Product.title, Product.id, Inventory)
+        .join(Product, Product.id == ProductVariant.product_id)
+        .join(Inventory, Inventory.variant_id == ProductVariant.id)
+        .where(ProductVariant.is_active.is_(True), Product.deleted_at.is_(None))
+    )
+    if q:
+        like = f"%{q.strip()}%"
+        stmt = stmt.where(Product.title.ilike(like) | ProductVariant.sku.ilike(like))
+    if level == "low":
+        stmt = stmt.where(Inventory.tracking_mode == "tracked", available <= Inventory.low_stock_threshold)
+    elif level == "out":
+        stmt = stmt.where(Inventory.tracking_mode == "tracked", available <= 0)
+    stmt = stmt.order_by(Product.title, ProductVariant.position, ProductVariant.sku)
+    rows, total = await paginate(session, stmt, params, scalars=False)
+    return {
+        "items": [_stock_row(*r) for r in rows],
+        "total": total,
+        "page": params.page,
+        "page_size": params.page_size,
+    }
+
+
+@admin_router.get("/variants/{variant_id}/movements", summary="Stock ledger for one variant")
+async def variant_movements(
+    variant_id: uuid.UUID,
+    _: StockManager,
+    session: DB,
+    limit: int = Query(default=50, ge=1, le=200),
+):
+    if await session.get(ProductVariant, variant_id) is None:
+        raise NotFound("Variant not found")
+    rows = await session.execute(
+        select(InventoryMovement, User.full_name)
+        .outerjoin(User, User.id == InventoryMovement.actor_user_id)
+        .where(InventoryMovement.variant_id == variant_id)
+        .order_by(InventoryMovement.id.desc())
+        .limit(limit)
+    )
+    return [
+        {
+            "id": m.id,
+            "created_at": m.created_at,
+            "reason": m.reason,
+            "delta_on_hand": m.delta_on_hand,
+            "delta_reserved": m.delta_reserved,
+            "on_hand_after": m.on_hand_after,
+            "reserved_after": m.reserved_after,
+            "reference_type": m.reference_type,
+            "reference_id": m.reference_id,
+            "note": m.note,
+            "actor": name,
+        }
+        for m, name in rows.all()
+    ]
+
+
+@admin_router.get("/inventory/low-stock", summary="Variants at or below their reorder threshold")
+async def low_stock(_: StockManager, session: DB):
     rows = await session.execute(
         select(ProductVariant, Product.title, Product.id, Inventory)
         .join(Product, Product.id == ProductVariant.product_id)
         .join(Inventory, Inventory.variant_id == ProductVariant.id)
         .where(
-            ProductVariant.seller_id == seller.id,
             ProductVariant.is_active.is_(True),
             Product.deleted_at.is_(None),
             Inventory.tracking_mode == "tracked",
@@ -298,122 +396,6 @@ async def low_stock(seller: ActiveSeller, session: DB):
         }
         for v, title, pid, inv in rows.all()
     ]
-
-
-# ------------------------------ admin: moderation ------------------------------
-
-
-@admin_router.get("/products", response_model=Page[ProductCard])
-async def admin_list_products(
-    session: DB,
-    _: Annotated[User, Depends(require_permission("products:moderate"))],
-    params: Annotated[PageParams, Depends()],
-    status: str | None = None,
-    q: str | None = Query(default=None, max_length=100),
-    seller_id: uuid.UUID | None = None,
-    featured: bool | None = None,
-):
-    stmt = (
-        select(Product, SellerStore)
-        .join(SellerStore, SellerStore.seller_id == Product.seller_id)
-        .where(Product.deleted_at.is_(None))
-        .order_by(Product.updated_at.desc())
-    )
-    if status:
-        stmt = stmt.where(Product.status == status)
-    if seller_id:
-        stmt = stmt.where(Product.seller_id == seller_id)
-    if featured is not None:
-        stmt = stmt.where(Product.is_featured.is_(featured))
-    if q:
-        stmt = stmt.where(or_(Product.title.ilike(f"%{q}%"), SellerStore.name.ilike(f"%{q}%")))
-    rows, total = await paginate(session, stmt, params, scalars=False)
-    inv = await service.inventory_for(session, [p for p, _ in rows])
-    return Page(
-        items=[service.product_card(p, inv, store) for p, store in rows],
-        total=total,
-        page=params.page,
-        page_size=params.page_size,
-    )
-
-
-@admin_router.get("/products/{product_id}", response_model=ProductOut)
-async def admin_get_product(
-    product_id: uuid.UUID, session: DB, _: Annotated[User, Depends(require_permission("products:moderate"))]
-):
-    product = await session.get(Product, product_id)
-    if product is None:
-        raise NotFound()
-    store = await session.scalar(select(SellerStore).where(SellerStore.seller_id == product.seller_id))
-    inv = await service.inventory_for(session, [product])
-    return service.product_out(product, inv, seller_view=True, store=store)
-
-
-@admin_router.post("/products/{product_id}/{action}", response_model=ProductOut)
-async def admin_moderate(
-    product_id: uuid.UUID,
-    action: str,
-    data: ModerationIn,
-    session: DB,
-    request: Request,
-    admin: Annotated[User, Depends(require_permission("products:moderate"))],
-):
-    product = await session.get(Product, product_id)
-    if product is None:
-        raise NotFound()
-    seller = await session.get(SellerProfile, product.seller_id)
-    before = {"status": product.status, "is_featured": product.is_featured}
-    if action == "approve":
-        service.approve(product)
-        notify(
-            session,
-            seller.user_id,
-            "product.approved",
-            f"“{product.title}” is live",
-            link=f"/seller/products/{product.id}",
-        )
-    elif action == "reject":
-        if not data.note:
-            raise ValidationFailed("Give the seller a reason")
-        service.reject(product, data.note)
-        notify(
-            session,
-            seller.user_id,
-            "product.rejected",
-            f"“{product.title}” needs changes",
-            data.note,
-            link=f"/seller/products/{product.id}",
-        )
-    elif action in ("feature", "unfeature"):
-        product.is_featured = action == "feature"
-    elif action == "remove":
-        service.archive(product)
-        notify(
-            session,
-            seller.user_id,
-            "product.removed",
-            f"“{product.title}” was removed",
-            data.note or "",
-            link="/seller/products",
-        )
-    else:
-        raise NotFound()
-    emit(session, "product.updated", "product", product.id, product_id=product.id)
-    audit(
-        session,
-        actor=admin,
-        action=f"product.{action}",
-        entity_type="product",
-        entity_id=product.id,
-        before=before,
-        after={"status": product.status, "is_featured": product.is_featured, "note": data.note},
-        request=request,
-    )
-    await session.commit()
-    store = await session.scalar(select(SellerStore).where(SellerStore.seller_id == product.seller_id))
-    await session.refresh(product)
-    inv = await service.inventory_for(session, [product])
-    return service.product_out(product, inv, seller_view=True, store=store)
 
 
 # ------------------------------ categories ------------------------------

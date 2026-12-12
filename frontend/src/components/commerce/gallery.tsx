@@ -17,7 +17,7 @@ export function Gallery({ images, title }: { images: ProductImage[]; title: stri
             onClick={() => setActive(i)}
             aria-label={`Show image ${i + 1}`}
             aria-current={i === active}
-            className={cn("relative aspect-[4/5] w-16 shrink-0 overflow-hidden border-2 md:w-full", i === active ? "border-emerald" : "border-transparent opacity-70 hover:opacity-100")}
+            className={cn("relative aspect-[4/5] w-16 shrink-0 overflow-hidden border-2 md:w-full", i === active ? "border-burgundy" : "border-transparent opacity-70 hover:opacity-100")}
           >
             <Image src={im.url} alt="" fill sizes="72px" className="object-cover" unoptimized />
           </button>

@@ -18,7 +18,7 @@ export function BuyBox({ product }: { product: Product }) {
   const { add } = useCartMutations();
   const wishlist = useWishlist();
   const variants = product.variants;
-  const firstAvailable = variants.find((v) => v.available === null || (v.available ?? 0) > 0) ?? variants[0];
+  const firstAvailable = variants.find((v) => v.in_stock) ?? variants[0];
   const [selected, setSelected] = useState<(string | null)[]>([firstAvailable?.option1 ?? null, firstAvailable?.option2 ?? null, firstAvailable?.option3 ?? null]);
   const [qty, setQty] = useState(1);
   const [custom, setCustom] = useState<Record<string, string>>({});
@@ -30,7 +30,8 @@ export function BuyBox({ product }: { product: Product }) {
   );
   const extra = product.custom_fields.reduce((sum, f) => sum + (f.id && custom[f.id]?.trim() ? f.price_delta_paise : 0), 0);
   const available = variant?.available;
-  const soldOut = !variant || (available !== null && (available ?? 0) <= 0);
+  // `available` is only disclosed per the product's stock display setting; `in_stock` is always given.
+  const soldOut = !variant || !variant.in_stock;
   const maxQty = Math.min(20, available ?? 20);
 
   function isValueAvailable(optIdx: number, value: string) {
@@ -38,7 +39,7 @@ export function BuyBox({ product }: { product: Product }) {
       (v) =>
         [v.option1, v.option2, v.option3][optIdx] === value &&
         product.options.every((_, i) => i === optIdx || [v.option1, v.option2, v.option3][i] === selected[i]) &&
-        (v.available === null || (v.available ?? 0) > 0),
+        v.in_stock,
     );
   }
 
@@ -68,7 +69,7 @@ export function BuyBox({ product }: { product: Product }) {
         {variant?.compare_at_price_paise && variant.compare_at_price_paise > variant.price_paise && (
           <>
             <span className="text-muted-foreground line-through">{money(variant.compare_at_price_paise)}</span>
-            <span className="text-sm text-emerald">Save {Math.round((1 - variant.price_paise / variant.compare_at_price_paise) * 100)}%</span>
+            <span className="text-sm text-burgundy">Save {Math.round((1 - variant.price_paise / variant.compare_at_price_paise) * 100)}%</span>
           </>
         )}
       </div>
@@ -133,7 +134,7 @@ export function BuyBox({ product }: { product: Product }) {
           {soldOut ? "Sold out" : "Add to cart"}
         </Button>
         <button type="button" onClick={() => wishlist.toggle(product.id)} className="flex size-12 items-center justify-center border" aria-label="Save to wishlist" aria-pressed={wishlist.has(product.id)}>
-          <Heart className={cn("size-5", wishlist.has(product.id) && "fill-emerald text-emerald")} />
+          <Heart className={cn("size-5", wishlist.has(product.id) && "fill-burgundy text-burgundy")} />
         </button>
       </div>
       {!soldOut && (
@@ -141,12 +142,12 @@ export function BuyBox({ product }: { product: Product }) {
           Buy now
         </Button>
       )}
-      {available !== null && available !== undefined && available > 0 && available <= 3 && (
-        <p className="text-sm text-[#7a5d26]">Only {available} left: this is a limited piece.</p>
+      {available !== null && available !== undefined && available > 0 && (product.stock_display === "exact" || available <= 3) && (
+        <p className="text-sm text-[#7a5d26]">{product.stock_display === "exact" && available > 3 ? `${available} in stock` : `Only ${available} left`}</p>
       )}
       <ul className="grid gap-2 text-sm text-muted-foreground">
-        <li className="flex items-center gap-2"><Truck className="size-4 text-gold" /> Ships directly from the artist, carefully packed</li>
-        <li className="flex items-center gap-2"><ShieldCheck className="size-4 text-gold" /> Secure payment · buyer protection on every order</li>
+        <li className="flex items-center gap-2"><Truck className="size-4 text-gold" /> {product.shipping_note || "Packed with care and shipped from Aligarh with tracking"}</li>
+        <li className="flex items-center gap-2"><ShieldCheck className="size-4 text-gold" /> Secure checkout · prices include applicable taxes</li>
       </ul>
     </div>
   );

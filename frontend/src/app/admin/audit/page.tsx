@@ -34,7 +34,7 @@ export default function AdminAuditPage() {
     <>
       <PageHeader title="Audit log" description="Every administrative and financial change: who, what, when and from where. Entries cannot be edited." />
       <div className="mb-4 flex flex-wrap gap-2">
-        <Input aria-label="Action" placeholder="Action, e.g. payout." value={f.action} onChange={set("action")} className="h-9 w-48 bg-white" />
+        <Input aria-label="Action" placeholder="Action, e.g. order." value={f.action} onChange={set("action")} className="h-9 w-48 bg-white" />
         <Input aria-label="Entity type" placeholder="Entity type, e.g. order" value={f.entity_type} onChange={set("entity_type")} className="h-9 w-44 bg-white" />
         <Input aria-label="Entity id" placeholder="Entity id" value={f.entity_id} onChange={set("entity_id")} className="h-9 w-56 bg-white" />
         <Input aria-label="Actor email" placeholder="Actor email" value={f.actor} onChange={set("actor")} className="h-9 w-48 bg-white" />

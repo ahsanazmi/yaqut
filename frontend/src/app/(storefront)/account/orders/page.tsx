@@ -38,7 +38,7 @@ export default function OrdersPage() {
       </div>
       {q.isLoading ? <LoadingRows rows={4} /> : q.isError ? <ErrorState error={q.error} retry={() => q.refetch()} /> : !q.data?.items.length ? (
         <EmptyState icon={Package} title={tab ? "No orders here" : "No orders yet"}
-          description="When you buy a piece, you can follow it here from the artist's studio to your door."
+          description="When you buy a piece, you can follow it here from our studio to your door."
           action={<Link href="/shop" className={buttonVariants({ className: "rounded-full" })}>Explore the shop</Link>} />
       ) : (
         <>
@@ -54,7 +54,7 @@ export default function OrdersPage() {
                       {o.first_item_title}{o.item_count > 1 && <span className="text-muted-foreground"> + {o.item_count - 1} more</span>}
                     </p>
                     <p className="text-muted-foreground">
-                      {o.order_number} · {fmtDate(o.placed_at ?? o.created_at)}{o.store_count > 1 && ` · ${o.store_count} artists`}
+                      {o.order_number} · {fmtDate(o.placed_at ?? o.created_at)}
                     </p>
                   </div>
                   <div className="flex flex-col items-end gap-1.5 text-sm">

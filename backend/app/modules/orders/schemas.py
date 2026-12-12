@@ -48,33 +48,9 @@ class OrderItemOut(BaseModel):
 class HistoryOut(BaseModel):
     to_status: str
     from_status: str | None
-    seller_order_id: uuid.UUID | None
     actor_role: str | None
     note: str | None
     created_at: datetime
-
-
-class SellerOrderOut(BaseModel):
-    id: uuid.UUID
-    sub_order_number: str
-    status: str
-    store_name: str
-    store_slug: str
-    subtotal_paise: int
-    discount_paise: int
-    shipping_paise: int
-    total_paise: int
-    refunded_paise: int
-    accepted_at: datetime | None
-    shipped_at: datetime | None
-    delivered_at: datetime | None
-    cancelled_at: datetime | None
-    cancel_reason: str | None
-    can_cancel: bool = False
-    return_deadline: datetime | None = None
-    items: list[OrderItemOut]
-    shipments: list["ShipmentOut"] = []
-    returns: list["ReturnOut"] = []
 
 
 class OrderSummaryOut(BaseModel):
@@ -87,7 +63,6 @@ class OrderSummaryOut(BaseModel):
     item_count: int
     first_item_title: str | None
     first_item_image: str | None
-    store_count: int
     created_at: datetime
     placed_at: datetime | None
 
@@ -112,11 +87,18 @@ class OrderOut(BaseModel):
     payment_expires_at: datetime | None
     created_at: datetime
     placed_at: datetime | None
+    processing_at: datetime | None
+    packed_at: datetime | None
+    shipped_at: datetime | None
+    delivered_at: datetime | None
     cancelled_at: datetime | None
     cancel_reason: str | None
     can_pay: bool
     can_cancel: bool
-    seller_orders: list[SellerOrderOut]
+    return_deadline: datetime | None = None
+    items: list[OrderItemOut]
+    shipments: list["ShipmentOut"] = []
+    returns: list["ReturnOut"] = []
     history: list[HistoryOut] = []
 
 
@@ -139,27 +121,6 @@ def item_out(i) -> OrderItemOut:
     )
 
 
-def seller_order_out(so) -> SellerOrderOut:
-    return SellerOrderOut(
-        id=so.id,
-        sub_order_number=so.sub_order_number,
-        status=so.status,
-        store_name=so.store_name,
-        store_slug=so.store_slug,
-        subtotal_paise=so.subtotal_paise,
-        discount_paise=so.discount_paise,
-        shipping_paise=so.shipping_paise,
-        total_paise=so.total_paise,
-        refunded_paise=so.refunded_paise,
-        accepted_at=so.accepted_at,
-        shipped_at=so.shipped_at,
-        delivered_at=so.delivered_at,
-        cancelled_at=so.cancelled_at,
-        cancel_reason=so.cancel_reason,
-        items=[item_out(i) for i in so.items],
-    )
-
-
 def summary_out(o) -> OrderSummaryOut:
     first = o.items[0] if o.items else None
     return OrderSummaryOut(
@@ -172,7 +133,6 @@ def summary_out(o) -> OrderSummaryOut:
         item_count=sum(i.quantity for i in o.items),
         first_item_title=first.product_title if first else None,
         first_item_image=public_url(first.image_key) if first and first.image_key else None,
-        store_count=len(o.seller_orders),
         created_at=o.created_at,
         placed_at=o.placed_at,
     )
@@ -197,14 +157,13 @@ class ShipmentOut(BaseModel):
 class ReturnOut(BaseModel):
     id: uuid.UUID
     order_id: uuid.UUID
-    seller_order_id: uuid.UUID
     order_item_id: uuid.UUID
     quantity: int
     reason: str
     details: str | None
     status: str
     refund_amount_paise: int
-    seller_note: str | None
+    staff_note: str | None
     restock: bool | None
     created_at: datetime
     decided_at: datetime | None
@@ -212,7 +171,6 @@ class ReturnOut(BaseModel):
     product_title: str | None = None
     image_url: str | None = None
     order_number: str | None = None
-    sub_order_number: str | None = None
 
 
 class ReturnIn(BaseModel):
@@ -243,75 +201,29 @@ class ReturnDecisionIn(BaseModel):
 
 
 class ReceiveReturnIn(BaseModel):
-    restock: bool = True
+    restock: bool  # an explicit decision every time: only resaleable items go back into stock
 
 
-class SellerOrderSummaryOut(BaseModel):
-    id: uuid.UUID
-    sub_order_number: str
-    order_number: str
-    status: str
-    payment_method: str
-    customer_name: str
-    city: str | None
-    item_count: int
-    first_item_title: str | None
-    first_item_image: str | None
-    total_paise: int
-    seller_net_paise: int
-    created_at: datetime
-    placed_at: datetime | None
-    open_returns: int = 0
+class AdvanceIn(BaseModel):
+    status: Literal["processing", "packed", "ready_for_dispatch"]
+    note: str | None = Field(default=None, max_length=500)
 
 
-class SellerOrderDetailOut(BaseModel):
-    id: uuid.UUID
-    sub_order_number: str
-    order_number: str
-    status: str
-    payment_method: str
-    payment_status: str
-    shipping_address: dict
-    customer_note: str | None
-    subtotal_paise: int
-    discount_paise: int
-    seller_discount_paise: int
-    shipping_paise: int
-    tax_paise: int
-    total_paise: int
-    commission_rate_bps: int
-    commission_paise: int
-    tcs_paise: int
-    tds_paise: int
-    seller_net_paise: int
-    refunded_paise: int
-    seller_note: str | None
-    cancel_reason: str | None
-    placed_at: datetime | None
-    accepted_at: datetime | None
-    shipped_at: datetime | None
-    delivered_at: datetime | None
-    cancelled_at: datetime | None
-    allowed_actions: list[str]
-    items: list[OrderItemOut]
-    shipments: list[ShipmentOut]
-    returns: list[ReturnOut]
-    history: list[HistoryOut]
+class InternalNoteIn(BaseModel):
+    note: str | None = Field(default=None, max_length=4000)
 
 
 def shipment_out(s) -> ShipmentOut:
     return ShipmentOut.model_validate(s, from_attributes=True)
 
 
-def return_out(r, item=None, order_number=None, sub_order_number=None) -> ReturnOut:
+def return_out(r, item=None, order_number=None) -> ReturnOut:
     out = ReturnOut.model_validate(r, from_attributes=True)
     if item is not None:
         out.product_title = item.product_title
         out.image_url = public_url(item.image_key) if item.image_key else None
     out.order_number = order_number
-    out.sub_order_number = sub_order_number
     return out
 
 
-SellerOrderOut.model_rebuild()
 OrderOut.model_rebuild()

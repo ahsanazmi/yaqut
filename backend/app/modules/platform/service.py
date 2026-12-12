@@ -13,16 +13,14 @@ from app.modules.platform.models import AuditLog, OutboxEvent, WebsiteSetting
 
 # Defaults for runtime settings; admins override them in website_settings.
 DEFAULT_SETTINGS: dict[str, dict] = {
-    "commission": {"default_rate_bps": 1500},
     "shipping": {"default_flat_paise": 9900, "free_shipping_above_paise": 249900},
-    "tax": {"prices_include_tax": True, "tcs_rate_bps": 50, "tds_rate_bps": 10},
-    "payments": {"cod_enabled": True, "cod_max_order_paise": 1500000},
-    "orders": {"return_window_days": 7, "auto_cancel_unaccepted_hours": 72},
-    "payouts": {"schedule": "weekly", "min_payout_paise": 50000},
+    "tax": {"prices_include_tax": True, "gstin": ""},
+    "payments": {"cod_enabled": True, "cod_max_order_paise": 300000},
+    "orders": {"return_window_days": 7},
     "homepage": {
-        "hero_title": "Islamic wall art",
-        "hero_subtitle": "Handmade calligraphy from independent artists: Arabic, Urdu and Quranic "
-        "art for homes, mosques and gifting.",
+        "hero_title": "Calligraphy for the home",
+        "hero_subtitle": "Arabic, Urdu and Quranic calligraphy from YAQUT, Aligarh: wall art "
+        "and personalised gifts, packed with care and shipped across India.",
     },
     "contact": {"support_email": "support@example.com", "support_phone": ""},
 }

@@ -40,7 +40,7 @@ export default function NotificationsPage() {
               <>
                 <span className="flex items-start justify-between gap-3">
                   <span className={cn("text-sm", !n.read && "font-semibold")}>{n.title}</span>
-                  {!n.read && <span className="mt-1.5 size-2 shrink-0 rounded-full bg-emerald" aria-label="Unread" />}
+                  {!n.read && <span className="mt-1.5 size-2 shrink-0 rounded-full bg-burgundy" aria-label="Unread" />}
                 </span>
                 {n.body && <span className="mt-0.5 block text-sm text-muted-foreground">{n.body}</span>}
                 <span className="mt-1 block text-xs text-muted-foreground">{fmtDateTime(n.created_at)}</span>

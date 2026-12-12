@@ -42,9 +42,6 @@ class Refund(UUIDPk, Timestamps, Base):
         ForeignKey("payments.id", ondelete="RESTRICT"), index=True
     )
     order_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orders.id", ondelete="RESTRICT"), index=True)
-    seller_order_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("seller_orders.id", ondelete="RESTRICT"), index=True
-    )
     amount_paise: Mapped[int] = mapped_column(BigInteger)
     reason: Mapped[str] = mapped_column(String(255))
     status: Mapped[str] = mapped_column(String(16), default="pending")

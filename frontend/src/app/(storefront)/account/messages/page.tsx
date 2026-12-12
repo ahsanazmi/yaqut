@@ -1,16 +1,20 @@
 import { Suspense } from "react";
 import { LoadingRows } from "@/components/dashboard/ui";
+import { AskYaqutButton } from "@/components/messaging/ask-yaqut";
 import { Inbox } from "@/components/messaging/inbox";
 
 export default function AccountMessagesPage() {
   return (
     <div className="grid gap-6">
-      <header>
-        <h1 className="display text-4xl">Messages</h1>
-        <p className="mt-1 text-sm text-muted-foreground">Conversations with the artists you buy from.</p>
+      <header className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="display text-4xl">Messages</h1>
+          <p className="mt-1 text-sm text-muted-foreground">Your conversations with YAQUT.</p>
+        </div>
+        <AskYaqutButton label="New message" variant="default" />
       </header>
       <Suspense fallback={<LoadingRows />}>
-        <Inbox basePath="/account/messages" viewer="customer" emptyHint="Use “Ask the artist” on any piece, or “Message artist” on an order." />
+        <Inbox basePath="/account/messages" viewer="customer" emptyHint="Ask a question about any piece or order, or start a new message." />
       </Suspense>
     </div>
   );
