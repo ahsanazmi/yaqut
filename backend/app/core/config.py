@@ -65,6 +65,33 @@ class Settings(BaseSettings):
     google_client_id: str | None = None
     google_client_secret: SecretStr | None = None
 
+    @field_validator("database_url", mode="before")
+    @classmethod
+    def _use_asyncpg_driver(cls, v: object) -> object:
+        # Managed Postgres providers (e.g. Render) hand out postgres:// or
+        # postgresql:// URLs; SQLAlchemy async needs the asyncpg driver named.
+        if isinstance(v, str):
+            for prefix in ("postgres://", "postgresql://"):
+                if v.startswith(prefix):
+                    return "postgresql+asyncpg://" + v[len(prefix) :]
+        return v
+
+    @field_validator("data_encryption_key", mode="before")
+    @classmethod
+    def _urlsafe_fernet_key(cls, v: object) -> object:
+        # Fernet needs urlsafe base64; some providers generate standard
+        # base64 secrets, so re-encode those instead of failing at use.
+        if isinstance(v, str) and ("+" in v or "/" in v):
+            import base64
+
+            try:
+                raw = base64.b64decode(v, validate=True)
+            except Exception:
+                return v
+            if len(raw) == 32:
+                return base64.urlsafe_b64encode(raw).decode()
+        return v
+
     @field_validator("cors_origins", mode="before")
     @classmethod
     def _split_origins(cls, v: object) -> object:

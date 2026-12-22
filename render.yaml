@@ -1,0 +1,59 @@
+# YAQUT backend on Render (free test setup).
+# Frontend is on Vercel: https://yaqut-zeta.vercel.app
+# NOTE: free web service sleeps when idle, free Postgres expires after
+# 30 days, and there is no free background worker, so Celery jobs
+# (emails, expiry sweeps) do not run in this setup. Upgrade plans
+# before taking real orders.
+services:
+  - type: web
+    name: yaqut-api
+    runtime: docker
+    plan: free
+    region: singapore
+    branch: main
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    dockerCommand: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips '*'"
+    healthCheckPath: /api/v1/health
+    autoDeploy: true
+    envVars:
+      - key: ENVIRONMENT
+        value: staging
+      - key: PUBLIC_SITE_URL
+        value: https://yaqut-zeta.vercel.app
+      - key: CORS_ORIGINS
+        value: https://yaqut-zeta.vercel.app
+      - key: DATABASE_URL
+        fromDatabase:
+          name: yaqut-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          name: yaqut-cache
+          type: keyvalue
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: DATA_ENCRYPTION_KEY
+        generateValue: true
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: EMAIL_BACKEND
+        value: console
+      - key: COD_ENABLED
+        value: "true"
+
+  - type: keyvalue
+    name: yaqut-cache
+    plan: free
+    region: singapore
+    maxmemoryPolicy: noeviction
+    ipAllowList: []
+
+databases:
+  - name: yaqut-db
+    plan: free
+    region: singapore
+    databaseName: yaqut
+    user: yaqut
