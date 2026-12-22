@@ -214,3 +214,7 @@ If beat stops, payments still work, but stock stays reserved longer than it shou
 - Orders are marked paid only after the backend verifies Razorpay's signature or a signed webhook, never on the browser's word.
 - Uploaded images are decoded and re-encoded with metadata stripped.
 - Reviews require a delivered order and are never seeded or generated. Reviews and support messages are rate-limited and strip HTML.
+
+## License
+
+This project is open source under the [MIT License](LICENSE). The YAQUT name, logo, product photographs, and calligraphy artwork are not covered by the MIT License and remain the property of their respective owners.
